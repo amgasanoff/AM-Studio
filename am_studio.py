@@ -711,7 +711,7 @@ class MainWindow(QtWidgets.QMainWindow):
         elif "qwen" in model_name:
             for cb in (self.vae_combo, self.clip_combo, self.llm_combo, self.llmvision_combo):
                 cb.setCurrentIndex(0)
-            pick(self.vae_combo, "qwen")
+            pick(self.vae_combo, "qwen_image", "mmproj")
             if any(k in model_name for k in ("2509", "2511", "1.0", "1_0")) and ("2.1" not in model_name) and ("2_1" not in model_name):
                 pick(self.llm_combo, "qwen2.5", "mmproj")
                 pick(self.llmvision_combo, "mmproj-qwen2.5")
@@ -732,6 +732,25 @@ class MainWindow(QtWidgets.QMainWindow):
             self.neg_block.setVisible(not is_modern)
         if hasattr(self, "strength_widget"):
             self.strength_widget.setVisible(self.btn_edit.isChecked() and not is_modern)
+        if hasattr(self, "steps_slider") and hasattr(self, "cfg_slider"):
+            if "qwen" in model_name:
+                self.steps_slider.setValue(20)
+                self.cfg_slider.setValue(40)
+            elif "flux3" in model_name or "flux-3" in model_name:
+                self.steps_slider.setValue(14)
+                self.cfg_slider.setValue(10)
+            elif "ideogram" in model_name:
+                self.steps_slider.setValue(12)
+                self.cfg_slider.setValue(10)
+            elif "z_image" in model_name or "z-image" in model_name:
+                self.steps_slider.setValue(8)
+                self.cfg_slider.setValue(10)
+            elif "minimax" in model_name:
+                self.steps_slider.setValue(6)
+                self.cfg_slider.setValue(10)
+            elif is_modern:
+                self.steps_slider.setValue(4)
+                self.cfg_slider.setValue(10)
     def __init__(self):
         super().__init__()
         ensure_dirs()
@@ -1219,6 +1238,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_seed_last.setEnabled(False)
         self.btn_seed_last.setToolTip("Зафиксировать последний использованный Seed" if get_lang() == "ru" else "Lock last used Seed")
         col_sliders.addWidget(self._row(self._label("Seed", ""), self.seed_spin, self.btn_seed_rnd, self.btn_seed_last))
+        self.count_spin = ArrowSpinBox()
+        self.count_spin.setRange(1, 10)
+        self.count_spin.setValue(1)
+        self.count_spin.setFixedSize(64, 28)
+        self.count_spin.setToolTip("Количество картинок подряд (режим Создать)" if get_lang() == "ru" else "Number of images to generate (Create mode)")
+        self.lbl_count = self._label("Кол-во" if get_lang() == "ru" else "Count", "")
+        self.count_row_w = self._row(self.lbl_count, self.count_spin)
+        col_res.addWidget(self.count_row_w)
 
         params_row.addLayout(col_res, 1)
         params_row.addLayout(col_sliders, 1)
@@ -1892,6 +1919,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.gen_params_block.setVisible(not is_up)
         if hasattr(self, "auto_upscale_chk"):
             self.auto_upscale_chk.setVisible(not is_up)
+        if hasattr(self, "count_row_w"):
+            self.count_row_w.setVisible((not is_up) and (not is_edit))
         if hasattr(self, "strength_widget"):
             m = self.model_combo.currentText().lower()
             self.strength_widget.setVisible(is_edit and ("fibo2" not in m) and ("flux" not in m))
@@ -2073,6 +2102,23 @@ class MainWindow(QtWidgets.QMainWindow):
                 break
 
     # ----------------------------------------------------------- generate ---
+    def _notify_user(self, body: str) -> None:
+        if not bool(_read_config().get("desktop_notify", True)):
+            return
+        try:
+            if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            if getattr(self, "_tray_icon", None) is None:
+                self._tray_icon = QtWidgets.QSystemTrayIcon(self)
+                ico = self.windowIcon()
+                if ico.isNull():
+                    ico = self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_ComputerIcon)
+                self._tray_icon.setIcon(ico)
+                self._tray_icon.show()
+            self._tray_icon.showMessage(APP_NAME, body, QtWidgets.QSystemTrayIcon.MessageIcon.Information, 4500)
+        except Exception:
+            pass
+
     def on_generate(self) -> None:
         if self.sd_cli is None:
             QtWidgets.QMessageBox.critical(
@@ -2154,6 +2200,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self._start_hd_tiled_restore(self.input_image_path, model, prompt, steps, cfg, strength)
             return
 
+        if not edit_mode and hasattr(self, "count_spin") and self.count_spin.value() > 1 and getattr(self, "_t2i_series_rem", 0) <= 0:
+            self._t2i_series_total = self.count_spin.value()
+            self._t2i_series_rem = self._t2i_series_total
+        if getattr(self, "_t2i_series_rem", 0) > 0:
+            self._t2i_series_rem -= 1
         self.out_path = ts_filename("am")
         self._pending_hist = {
             "mode": "edit" if edit_mode else "txt2img",
@@ -2463,8 +2514,11 @@ class MainWindow(QtWidgets.QMainWindow):
                                 args += ["-r", eff_r]
             else:
                 args += ["-i", eff_in, "--strength", f"{strength}"]
-        if "minimax" in os.path.basename(model).lower():
+        m_base_low = os.path.basename(model).lower()
+        if "minimax" in m_base_low:
             args += ["--sampling-method", "euler", "--sigmas", "minimax-h3-image", "--auto-fit", "on"]
+        elif "qwen" in m_base_low:
+            args += ["--sampling-method", "euler"]
         if vae:
             args += ["--vae", vae]
         if clip:
@@ -2482,6 +2536,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_cancel(self) -> None:
         self._batch_active = False
         self._batch_queue = []
+        self._t2i_series_rem = 0
         if getattr(self, "_tile_state", None):
             shutil.rmtree(self._tile_state.get("tmp_dir", ""), ignore_errors=True)
             self._tile_state = None
@@ -2643,9 +2698,24 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     QtCore.QTimer.singleShot(120, self._run_next_batch_item)
                 return
+            is_ru = get_lang() == "ru"
+            s_tot = getattr(self, "_t2i_series_total", 0)
+            s_rem = getattr(self, "_t2i_series_rem", 0)
+            s_idx = (s_tot - s_rem) if s_tot > 1 else 0
+            s_tag = f" ({s_idx}/{s_tot})" if s_tot > 1 else ""
             if not up_src and getattr(self, "auto_upscale_chk", None) and self.auto_upscale_chk.isChecked():
+                self._notify_user((f"Генерация завершена{s_tag}, провожу апскейлинг 2x…" if is_ru else f"Generation finished{s_tag}, running 2x upscale…"))
                 self._auto_up_remove_src = self.out_path
                 QtCore.QTimer.singleShot(120, lambda: self.upscale_current_image(2))
+                return
+            if up_src:
+                self._notify_user((f"Апскейлинг завершён{s_tag}, процесс закончен." if is_ru else f"Upscaling finished{s_tag}, all done."))
+            else:
+                self._notify_user((f"Генерация завершена{s_tag}." if is_ru else f"Generation finished{s_tag}."))
+            if s_rem > 0:
+                QtCore.QTimer.singleShot(200, self.on_generate)
+                return
+            self._t2i_series_total = 0
         else:
             if exit_status == QProcess.ExitStatus.NormalExit:
                 self.progress.setValue(0)
@@ -2784,6 +2854,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 box._apply_text(box.header.isChecked())
         self.prompt_edit.setPlaceholderText(tr("prompt_ph"))
         self.seed_spin.setSpecialValueText(tr("seed_auto"))
+        if hasattr(self, "lbl_count"):
+            self.lbl_count.setText("Кол-во" if get_lang() == "ru" else "Count")
         for idx_r in range(2):
             if not getattr(self, "extra_refs", [None, None])[idx_r]:
                 self._ref_btns[idx_r].setText(tr("ref_add", n=idx_r+2))
@@ -3081,9 +3153,13 @@ class MainWindow(QtWidgets.QMainWindow):
             if ask_yes_no(self, APP_NAME, msg):
                 self.open_model_manager()
             return
+        def_up = str(_read_config().get("default_upscaler", "")).strip()
+        def_match = next((p for p in upscalers if os.path.basename(p) == def_up), None) if def_up else None
         chosen_up = self.upscaler_combo.currentData() if (hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked() and hasattr(self, "upscaler_combo")) else None
         if chosen_up and os.path.isfile(chosen_up):
             up_model, up_mult = chosen_up, mult
+        elif def_match and os.path.isfile(def_match):
+            up_model, up_mult = def_match, mult
         elif len(upscalers) == 1:
             up_model, up_mult = upscalers[0], mult
         else:
@@ -3456,6 +3532,25 @@ class MainWindow(QtWidgets.QMainWindow):
         b_cpu.clicked.connect(lambda: _switch_dev("cpu"))
         dev_lay.addWidget(b_gpu); dev_lay.addWidget(b_cpu)
         lay.addWidget(dev_box)
+
+        ux_box = QtWidgets.QGroupBox("Уведомления и автоапскейл 2x" if is_ru else "Notifications & Auto-upscale 2x")
+        ux_lay = QtWidgets.QVBoxLayout(ux_box)
+        chk_notify = QtWidgets.QCheckBox("Включить всплывающие уведомления о завершении" if is_ru else "Enable desktop toast notifications on completion")
+        chk_notify.setChecked(bool(_read_config().get("desktop_notify", True)))
+        chk_notify.toggled.connect(lambda v: _write_config({"desktop_notify": bool(v)}))
+        ux_lay.addWidget(chk_notify)
+        up_def_cb = ArrowComboBox()
+        up_def_cb.addItem("Спрашивать при наличии нескольких" if is_ru else "Ask when multiple installed", "")
+        for uf in self._list_upscalers():
+            up_def_cb.addItem(os.path.basename(uf), os.path.basename(uf))
+        cur_def_up = str(_read_config().get("default_upscaler", "")).strip()
+        if cur_def_up:
+            di = up_def_cb.findData(cur_def_up)
+            if di >= 0:
+                up_def_cb.setCurrentIndex(di)
+        up_def_cb.currentIndexChanged.connect(lambda: _write_config({"default_upscaler": up_def_cb.currentData() or ""}))
+        ux_lay.addWidget(self._row(self._label("Модель 2x:" if is_ru else "2x model:"), up_def_cb))
+        lay.addWidget(ux_box)
 
         b_upd = self._btn("🔄 Проверить обновления на GitHub" if is_ru else "🔄 Check for updates on GitHub", lambda: self._check_github_updates(dlg))
         lay.addWidget(b_upd)
@@ -3883,10 +3978,23 @@ class MainWindow(QtWidgets.QMainWindow):
         if pr.get("prompt"):
             self.prompt_edit.setPlainText(pr["prompt"])
         self.neg_prompt_edit.setText(pr.get("neg", ""))
+        m_low = self.model_combo.currentText().lower() if hasattr(self, "model_combo") else ""
         if pr.get("steps") is not None:
-            self.steps_slider.setValue(int(pr["steps"]))
+            st = int(pr["steps"])
+            if "qwen" in m_low:
+                st = max(st, 20)
+            elif "flux3" in m_low or "flux-3" in m_low:
+                st = max(st, 14)
+            elif "ideogram" in m_low:
+                st = max(st, 12)
+            elif "z_image" in m_low or "z-image" in m_low:
+                st = max(st, 8)
+            self.steps_slider.setValue(st)
         if pr.get("cfg") is not None:
-            self.cfg_slider.setValue(int(round(float(pr["cfg"]) * 10)))
+            cfg_v = float(pr["cfg"])
+            if "qwen" in m_low:
+                cfg_v = max(cfg_v, 4.0)
+            self.cfg_slider.setValue(int(round(cfg_v * 10)))
         if pr.get("strength") is not None and hasattr(self, "strength_slider"):
             self.strength_slider.setValue(int(round(float(pr["strength"]) * 10)))
 
