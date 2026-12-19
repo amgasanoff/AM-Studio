@@ -106,6 +106,24 @@ jobs:
           cd dist-linux
           sudo alien --to-rpm --scripts "am-studio_${VERSION}_amd64.deb"
           sudo chown -R $(id -u):$(id -g) .
+
+          # Build portable AppImage
+          APPDIR="$PWD/AM-Studio.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib/am-studio"
+          cp -r "$PKG_DIR/usr/lib/am-studio/"* "$APPDIR/usr/lib/am-studio/"
+          cp "$PKG_DIR/usr/share/applications/am-studio.desktop" "$APPDIR/am-studio.desktop"
+          cp "$PKG_DIR/usr/share/icons/hicolor/scalable/apps/am-studio.svg" "$APPDIR/am-studio.svg"
+          cat << 'APPRUN' > "$APPDIR/AppRun"
+          #!/bin/bash
+          HERE="$(dirname "$(readlink -f "${0}")")"
+          export LD_LIBRARY_PATH="${HERE}/usr/lib/am-studio:${LD_LIBRARY_PATH}"
+          exec python3 "${HERE}/usr/lib/am-studio/am_studio.py" "$@"
+          APPRUN
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o appimagetool "https://github.com"
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "AM-Studio-${VERSION}-x86_64.AppImage"
+          rm -rf "$APPDIR" appimagetool
           ls -lh
 
       - name: Upload Linux packages to GitHub Release
@@ -113,4 +131,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" dist-linux/*.deb dist-linux/*.rpm --clobber
+          gh release upload "${{ github.event.release.tag_name }}" dist-linux/*.deb dist-linux/*.rpm dist-linux/*.AppImage --clobber
