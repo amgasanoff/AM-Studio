@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.13
+AM-Studio  v1.1.14
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.13"
+APP_VERSION = "1.1.14"
 
 import json
 import urllib.request
@@ -1042,7 +1042,7 @@ class MainWindow(QtWidgets.QMainWindow):
         pr_row.addWidget(self.btn_del_preset)
         prv.addLayout(pr_row)
         self._reload_presets_combo()
-        self.presets_block.setVisible(False)
+        self.presets_block.setVisible(True)
         v.addWidget(self.presets_block)
 
         # --- Промпт ---
@@ -1906,7 +1906,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "upscale_block"):
             self.upscale_block.setVisible(is_up)
         if hasattr(self, "presets_block"):
-            self.presets_block.setVisible(is_edit)
+            self.presets_block.setVisible(not is_up)
+            self._reload_presets_combo()
         if hasattr(self, "prompt_block"):
             self.prompt_block.setVisible(not is_up)
         if hasattr(self, "neg_block"):
@@ -3841,16 +3842,25 @@ class MainWindow(QtWidgets.QMainWindow):
     def _reload_presets_combo(self, select_title: str | None = None) -> None:
         if not hasattr(self, "preset_combo"):
             return
+        cur_mode = "edit" if (hasattr(self, "btn_edit") and self.btn_edit.isChecked()) else "create"
         self.preset_combo.blockSignals(True)
         self.preset_combo.clear()
         self._all_presets: list[dict] = []
         sys_titles = get_preset_titles()
-        for i, pr in enumerate(PRESETS):
-            item = dict(pr)
-            item["_user"] = False
-            self._all_presets.append(item)
-            self.preset_combo.addItem(sys_titles[i] if i < len(sys_titles) else pr.get("title", ""))
+        if cur_mode == "edit":
+            for i, pr in enumerate(PRESETS):
+                item = dict(pr)
+                item["_user"] = False
+                self._all_presets.append(item)
+                self.preset_combo.addItem(sys_titles[i] if i < len(sys_titles) else pr.get("title", ""))
+        else:
+            ph = {"title": "", "prompt": "", "neg": "", "_user": False}
+            self._all_presets.append(ph)
+            self.preset_combo.addItem("— Выберите сохранённый ассет —" if get_lang() == "ru" else "— Choose saved asset —")
         for up in self._load_user_presets():
+            u_mode = str(up.get("mode", "edit")).strip().lower()
+            if u_mode != cur_mode:
+                continue
             item = dict(up)
             item["_user"] = True
             self._all_presets.append(item)
@@ -3941,8 +3951,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if not ok or not title:
             return
         items = [x for x in self._load_user_presets() if x.get("title") != title]
+        cur_mode = "edit" if (hasattr(self, "btn_edit") and self.btn_edit.isChecked()) else "create"
         items.insert(0, {
             "title": title,
+            "mode": cur_mode,
+            "model": self.model_combo.currentText() if hasattr(self, "model_combo") else "",
+            "lora": os.path.basename(self.lora_combo.currentData()) if (hasattr(self, "lora_combo") and self.lora_combo.currentData()) else "",
+            "lora_w": round(self.lora_weight.value(), 2) if hasattr(self, "lora_weight") else 0.8,
             "prompt": prompt,
             "neg": self.neg_prompt_edit.text().strip(),
             "steps": self.steps_slider.value(),
@@ -3975,6 +3990,19 @@ class MainWindow(QtWidgets.QMainWindow):
         if idx < 0 or idx >= len(all_p):
             return
         pr = all_p[idx]
+        if pr.get("_user"):
+            m_saved = str(pr.get("model", "")).strip()
+            if m_saved and hasattr(self, "model_combo"):
+                mi = self.model_combo.findText(m_saved)
+                if mi >= 0 and mi != self.model_combo.currentIndex():
+                    self.model_combo.setCurrentIndex(mi)
+            l_saved = str(pr.get("lora", "")).strip()
+            if l_saved and hasattr(self, "lora_combo"):
+                li = self.lora_combo.findText(l_saved)
+                if li >= 0:
+                    self.lora_combo.setCurrentIndex(li)
+                if pr.get("lora_w") is not None and hasattr(self, "lora_weight"):
+                    self.lora_weight.setValue(float(pr["lora_w"]))
         if pr.get("prompt"):
             self.prompt_edit.setPlainText(pr["prompt"])
         self.neg_prompt_edit.setText(pr.get("neg", ""))
