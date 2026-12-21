@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.14
+AM-Studio  v1.1.15
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.14"
+APP_VERSION = "1.1.15"
 
 import json
 import urllib.request
@@ -134,6 +134,10 @@ RESOLUTIONS = [
     ("res_1024", 1024, 1024),
     ("res_1216", 1216, 832),
     ("res_832", 832, 1216),
+    ("res_1536", 1536, 1536),
+    ("res_2048_w", 2048, 1344),
+    ("res_1344_h", 1344, 2048),
+    ("res_2048", 2048, 2048),
     ("res_768_fast", 768, 768),
     ("res_512_low", 512, 512),
     ("res_1536_banner", 1536, 512),
@@ -298,6 +302,7 @@ class CompareImageView(QtWidgets.QLabel):
         self._zoom = 1.0
         self._pan = QtCore.QPointF(0.0, 0.0)
         self.brush_mode = False
+        self.mask_overlay_mode = False
         self.brush_size = 36
         self.brush_softness = 0.65
         self._brushing = False
@@ -351,11 +356,51 @@ class CompareImageView(QtWidgets.QLabel):
         self.split_enabled = bool(enabled and before and not before.isNull() and after and not after.isNull())
         self.update()
 
+    def has_mask_strokes(self) -> bool:
+        if self._brush_mask is None:
+            return False
+        bits = self._brush_mask.constBits()
+        bits.setsize(self._brush_mask.sizeInBytes())
+        return any(b > 10 for b in bytes(bits))
+
+    def export_mask_png(self, out_path: str, target_w: int, target_h: int) -> bool:
+        if self._brush_mask is None:
+            return False
+        w, h = self._brush_mask.width(), self._brush_mask.height()
+        bw = QtGui.QImage(w, h, QtGui.QImage.Format.Format_RGB32)
+        bw.fill(QtGui.QColor(0, 0, 0))
+        overlay = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+        overlay.fill(QtGui.QColor(255, 255, 255, 255))
+        p1 = QtGui.QPainter(overlay)
+        p1.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+        p1.drawImage(0, 0, self._brush_mask)
+        p1.end()
+        p2 = QtGui.QPainter(bw)
+        p2.drawImage(0, 0, overlay)
+        p2.end()
+        if (w, h) != (target_w, target_h):
+            bw = bw.scaled(target_w, target_h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        return bw.save(out_path, "PNG")
+
     def _rebuild_brush_composite(self) -> None:
-        if self._brush_mask is None or self.before_pixmap is None or self.after_pixmap is None:
+        if self._brush_mask is None or self.after_pixmap is None:
             self._brush_composited = None
             return
         w, h = self.after_pixmap.width(), self.after_pixmap.height()
+        if self.mask_overlay_mode or self.before_pixmap is None:
+            tint = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+            tint.fill(QtGui.QColor(237, 28, 36, 135))
+            p1 = QtGui.QPainter(tint)
+            p1.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_DestinationIn)
+            p1.drawImage(0, 0, self._brush_mask)
+            p1.end()
+            res = self.after_pixmap.toImage().convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)
+            p2 = QtGui.QPainter(res)
+            p2.drawImage(0, 0, tint)
+            p2.end()
+            self._brush_composited = QtGui.QPixmap.fromImage(res)
+            self._cmp_cache_key = None
+            return
         b_scaled = self.before_pixmap.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
         masked_src = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
         masked_src.fill(Qt.GlobalColor.transparent)
@@ -460,7 +505,7 @@ class CompareImageView(QtWidgets.QLabel):
             return self.reset_zoom()
         super().mouseDoubleClickEvent(e)
     def mousePressEvent(self, e) -> None:
-        if self.brush_mode and e.button() == Qt.MouseButton.LeftButton and self.before_pixmap and self.after_pixmap:
+        if self.brush_mode and e.button() == Qt.MouseButton.LeftButton and self.after_pixmap and (self.before_pixmap or self.mask_overlay_mode):
             pt = self._widget_to_img_pt(e.position())
             if pt is not None:
                 self._ensure_brush_mask()
@@ -1386,6 +1431,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_brush_undo.setMinimumHeight(26)
         self.btn_brush_undo.clicked.connect(self._undo_brush_stroke)
         bp_lay.addWidget(self.btn_brush_undo)
+        self.btn_brush_clear = self._btn("🧹")
+        self.btn_brush_clear.setToolTip(tr("mask_clear"))
+        self.btn_brush_clear.setMinimumHeight(26)
+        self.btn_brush_clear.clicked.connect(self._clear_inpaint_mask)
+        bp_lay.addWidget(self.btn_brush_clear)
         self.btn_brush_save = self._btn("💾")
         self.btn_brush_save.setToolTip(tr("brush_apply"))
         self.btn_brush_save.setMinimumHeight(26)
@@ -2504,17 +2554,31 @@ class MainWindow(QtWidgets.QMainWindow):
         args += ["-o", self.out_path]
 
         eff_in = edit_input_path or self.input_image_path
+        has_mask = bool(edit_mode and eff_in and getattr(self.image_view, "mask_overlay_mode", False) and self.image_view.has_mask_strokes())
         if edit_mode and eff_in:
-            if llm or llmvision:
-                args += ["-r", eff_in]
-                if not getattr(self, "_batch_active", False) and not getattr(self, "_tile_state", None):
-                    for rp in getattr(self, "extra_refs", []):
-                        if rp and os.path.isfile(rp):
-                            eff_r = self._prepare_edit_input(rp, max(W, H))
-                            if eff_r:
-                                args += ["-r", eff_r]
-            else:
-                args += ["-i", eff_in, "--strength", f"{strength}"]
+            if has_mask:
+                import tempfile
+                tmp_dir = tempfile.gettempdir() if tempfile.gettempdir().isascii() else AM_DIR
+                os.makedirs(tmp_dir, exist_ok=True)
+                fd_m, mask_p = tempfile.mkstemp(prefix="am_mask_", suffix=".png", dir=tmp_dir)
+                os.close(fd_m)
+                if self.image_view.export_mask_png(mask_p, W, H):
+                    self._temp_input_files = getattr(self, "_temp_input_files", []) + [mask_p]
+                    args += ["-i", eff_in, "--mask", mask_p, "--strength", f"{strength}"]
+                    self._append_log(f"[Info] Inpainting mask applied ({W}x{H}, strength={strength:.2f}).")
+                else:
+                    has_mask = False
+            if not has_mask:
+                if llm or llmvision:
+                    args += ["-r", eff_in]
+                    if not getattr(self, "_batch_active", False) and not getattr(self, "_tile_state", None):
+                        for rp in getattr(self, "extra_refs", []):
+                            if rp and os.path.isfile(rp):
+                                eff_r = self._prepare_edit_input(rp, max(W, H))
+                                if eff_r:
+                                    args += ["-r", eff_r]
+                else:
+                    args += ["-i", eff_in, "--strength", f"{strength}"]
         m_base_low = os.path.basename(model).lower()
         if "minimax" in m_base_low:
             args += ["--sampling-method", "euler", "--sigmas", "minimax-h3-image", "--auto-fit", "on"]
@@ -3225,13 +3289,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self.btn_diff_overlay.setVisible(can_cmp)
             if not can_cmp:
                 self.btn_diff_overlay.setChecked(False)
+        can_inpaint = bool(self.btn_edit.isChecked() and self.input_image_path and os.path.isfile(self.input_image_path) and os.path.abspath(path) == os.path.abspath(self.input_image_path))
+        self.image_view.mask_overlay_mode = can_inpaint
         if hasattr(self, "btn_brush"):
-            self.btn_brush.setVisible(can_cmp)
-            if not can_cmp:
+            self.btn_brush.setVisible(can_cmp or can_inpaint)
+            self.btn_brush.setText(f"🎯 {tr('inpaint_btn')}" if can_inpaint else f"🖌 {tr('brush_btn')}")
+            self.btn_brush.setToolTip(tr("inpaint_tip") if can_inpaint else tr("brush_tip"))
+            if not (can_cmp or can_inpaint):
                 self.btn_brush.setChecked(False)
+        if hasattr(self, "btn_brush_save"):
+            self.btn_brush_save.setVisible(not can_inpaint)
+        if hasattr(self, "btn_brush_clear"):
+            self.btn_brush_clear.setVisible(can_inpaint)
+        self._render_image()
+
+    def _clear_inpaint_mask(self) -> None:
+        self.image_view.clear_brush()
         self._render_image()
 
     def _toggle_brush_mode(self, checked: bool) -> None:
+        if checked and getattr(self.image_view, "mask_overlay_mode", False) and hasattr(self, "strength_widget"):
+            self.strength_widget.setVisible(True)
         if checked and hasattr(self, "btn_split_compare") and self.btn_split_compare.isChecked():
             self.btn_split_compare.setChecked(False)
         if checked and hasattr(self, "btn_diff_overlay") and self.btn_diff_overlay.isChecked():
