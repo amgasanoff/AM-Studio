@@ -41,7 +41,8 @@ jobs:
       - name: Build AM-Studio.exe with PyInstaller
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --windowed --name "AM-Studio" `
+          python -c "from PyQt6.QtWidgets import QApplication; from PyQt6.QtGui import QIcon; app = QApplication([]); QIcon('am-studio.svg').pixmap(256, 256).save('am-studio.ico', 'ICO')"
+          pyinstaller --noconfirm --windowed --icon "am-studio.ico" --name "AM-Studio" `
             --add-data "i18n.py;." `
             --add-data "presets.py;." `
             --add-data "model_manager.py;." `
@@ -64,12 +65,16 @@ jobs:
           [Setup]
           AppName=AM-Studio
           AppVersion=$appVer
+          AppPublisher=Albert Gasanov
+          AppPublisherURL=https://github.com/amgasanoff/AM-Studio
+          SetupIconFile=am-studio.ico
+          UninstallDisplayIcon={app}\AM-Studio.exe
           DefaultDirName={autopf}\AM-Studio
           DefaultGroupName=AM-Studio
           OutputDir=.
           OutputBaseFilename=AM-Studio-$ver-Setup
-          Compression=lzma2
-          SolidCompression=yes
+          Compression=zip
+          SolidCompression=no
           ArchitecturesInstallIn64BitMode=x64compatible
 
           [Files]

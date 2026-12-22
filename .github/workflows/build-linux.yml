@@ -113,6 +113,7 @@ jobs:
           cp -r "$PKG_DIR/usr/lib/am-studio/"* "$APPDIR/usr/lib/am-studio/"
           cp "$PKG_DIR/usr/share/applications/am-studio.desktop" "$APPDIR/am-studio.desktop"
           cp "$PKG_DIR/usr/share/icons/hicolor/scalable/apps/am-studio.svg" "$APPDIR/am-studio.svg"
+          cp "$APPDIR/am-studio.svg" "$APPDIR/.DirIcon"
           cat << 'APPRUN' > "$APPDIR/AppRun"
           #!/bin/bash
           HERE="$(dirname "$(readlink -f "${0}")")"

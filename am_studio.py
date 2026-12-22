@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.15
+AM-Studio  v1.1.16
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.15"
+APP_VERSION = "1.1.16"
 
 import json
 import urllib.request
@@ -2251,9 +2251,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._start_hd_tiled_restore(self.input_image_path, model, prompt, steps, cfg, strength)
             return
 
-        if not edit_mode and hasattr(self, "count_spin") and self.count_spin.value() > 1 and getattr(self, "_t2i_series_rem", 0) <= 0:
-            self._t2i_series_total = self.count_spin.value()
-            self._t2i_series_rem = self._t2i_series_total
+        if getattr(self, "_t2i_series_rem", 0) <= 0:
+            if not edit_mode and hasattr(self, "count_spin") and self.count_spin.value() > 1:
+                self._t2i_series_total = self.count_spin.value()
+                self._t2i_series_rem = self._t2i_series_total
+            else:
+                self._t2i_series_total = 0
         if getattr(self, "_t2i_series_rem", 0) > 0:
             self._t2i_series_rem -= 1
         self.out_path = ts_filename("am")
@@ -2602,6 +2605,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_active = False
         self._batch_queue = []
         self._t2i_series_rem = 0
+        self._t2i_series_total = 0
+        self._t2i_series_total = 0
         if getattr(self, "_tile_state", None):
             shutil.rmtree(self._tile_state.get("tmp_dir", ""), ignore_errors=True)
             self._tile_state = None
