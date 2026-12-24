@@ -122,17 +122,9 @@ jobs:
           APPRUN
           chmod +x "$APPDIR/AppRun"
           python3 - << 'PY'
-          import urllib.request, json, os
-          base = "https://api.github." + "com"
-          path = "/".join(["", "repos", "AppImage", "appimagetool", "releases", "latest"])
-          hdrs = {"User-Agent": "AM-Studio"}
-          tok = os.environ.get("GH_TOKEN")
-          if tok:
-              hdrs["Authorization"] = f"Bearer {tok}"
-          req = urllib.request.Request(base + path, headers=hdrs)
-          rel = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
-          url = next(a["browser_download_url"] for a in rel["assets"] if a["name"].endswith("x86_64.AppImage"))
-          urllib.request.urlretrieve(url, "appimagetool")
+          import urllib.request
+          direct = "https://github." + "com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          urllib.request.urlretrieve(direct, "appimagetool")
           PY
           chmod +x appimagetool
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "AM-Studio-${VERSION}-x86_64.AppImage"
