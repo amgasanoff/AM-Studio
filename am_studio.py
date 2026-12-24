@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.17
+AM-Studio  v1.1.18
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.17"
+APP_VERSION = "1.1.18"
 
 import json
 import urllib.request
@@ -187,9 +187,11 @@ def list_files(directory: str, exts: tuple) -> list[str]:
     return out
 
 
-def ts_filename(prefix: str = "am") -> str:
+def ts_filename(prefix: str = "am", subfolder: str = "") -> str:
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-    return os.path.join(OUTPUTS_DIR, f"{prefix}_{stamp}.png")
+    out_dir = os.path.join(OUTPUTS_DIR, subfolder) if subfolder else OUTPUTS_DIR
+    os.makedirs(out_dir, exist_ok=True)
+    return os.path.join(out_dir, f"{prefix}_{stamp}.png")
 
 
 # ----------------------------------------------------------------------------
@@ -662,25 +664,53 @@ class ArrowComboBox(QtWidgets.QComboBox):
         self.setMinimumWidth(120)
 
     def showPopup(self) -> None:
-        menu = QtWidgets.QMenu(self)
-        menu.setMinimumWidth(max(self.width(), 260))
-        menu.setStyleSheet("QMenu { menu-scrollable: 1; max-height: 360px; }")
+        popup = QtWidgets.QFrame(self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        popup.setObjectName("comboPopup")
+        popup.setStyleSheet("#comboPopup { border: 1px solid #4a4f5c; border-radius: 6px; }")
+        lay = QtWidgets.QVBoxLayout(popup)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+        lw = QtWidgets.QListWidget(popup)
+        lw.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lw.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollMode.ScrollPerPixel)
+        w_pop = max(self.width(), 280)
         if self.count() == 0:
-            empty_txt = tr("no_models_menu")
-            act = menu.addAction(empty_txt)
-            act.setEnabled(False)
-            menu.exec(self.mapToGlobal(QtCore.QPoint(0, self.height())))
-            menu.deleteLater()
-            return
-        cur = self.currentIndex()
-        for i in range(self.count()):
-            txt = self.itemText(i)
-            act = menu.addAction(txt)
-            act.setCheckable(True)
-            act.setChecked(i == cur)
-            act.triggered.connect(lambda _checked=False, idx=i: self.setCurrentIndex(idx))
-        menu.exec(self.mapToGlobal(QtCore.QPoint(0, self.height())))
-        menu.deleteLater()
+            it = QtWidgets.QListWidgetItem(tr("no_models_menu"))
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            lw.addItem(it)
+            h_pop = 38
+        else:
+            cur = self.currentIndex()
+            for i in range(self.count()):
+                txt = self.itemText(i)
+                prefix = "✓  " if i == cur else "     "
+                it = QtWidgets.QListWidgetItem(prefix + txt)
+                it.setData(Qt.ItemDataRole.UserRole, i)
+                lw.addItem(it)
+            if 0 <= cur < lw.count():
+                lw.setCurrentRow(cur)
+            row_h = max(28, lw.sizeHintForRow(0) if lw.count() > 0 else 28)
+            h_pop = min(320, row_h * lw.count() + 8)
+            def _pick(item):
+                idx = item.data(Qt.ItemDataRole.UserRole)
+                if idx is not None:
+                    self.setCurrentIndex(int(idx))
+                popup.close()
+            lw.itemClicked.connect(_pick)
+        lay.addWidget(lw)
+        popup.resize(w_pop, h_pop)
+        pos = self.mapToGlobal(QtCore.QPoint(0, self.height()))
+        screen = QtGui.QGuiApplication.screenAt(pos) or QtGui.QGuiApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            if pos.y() + h_pop > geo.bottom():
+                pos.setY(max(geo.top(), self.mapToGlobal(QtCore.QPoint(0, 0)).y() - h_pop))
+            if pos.x() + w_pop > geo.right():
+                pos.setX(max(geo.left(), geo.right() - w_pop))
+        popup.move(pos)
+        popup.show()
+        if self.count() > 0 and 0 <= self.currentIndex() < lw.count():
+            lw.scrollToItem(lw.item(self.currentIndex()), QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -1318,6 +1348,15 @@ class MainWindow(QtWidgets.QMainWindow):
         g_row = QtWidgets.QHBoxLayout()
         g_row.setContentsMargins(0, 0, 0, 0)
         g_row.setSpacing(8)
+        is_ru_ui = get_lang() == "ru"
+        self.prefix_edit = QtWidgets.QLineEdit()
+        self.prefix_edit.setPlaceholderText("Префикс имени (напр. test1)" if is_ru_ui else "File prefix (e.g. test1)")
+        self.prefix_edit.setMinimumHeight(28)
+        self.prefix_edit.setToolTip("Префикс к имени файла: prefix_ГГГГММДД_ЧЧММСС.png" if is_ru_ui else "Filename prefix: prefix_YYYYMMDD_HHMMSS.png")
+        self.prefix_subfolder_chk = QtWidgets.QCheckBox("В папку" if is_ru_ui else "Subfolder")
+        self.prefix_subfolder_chk.setToolTip("Сохранять в отдельную подпапку outputs/<префикс>/" if is_ru_ui else "Save into dedicated subfolder outputs/<prefix>/")
+        self.prefix_row_w = self._row(self.prefix_edit, self.prefix_subfolder_chk)
+        v.addWidget(self.prefix_row_w)
         v.addWidget(self.auto_upscale_chk)
         g_row.addWidget(self.generate_btn, 3)
         g_row.addWidget(self.cancel_btn, 1)
@@ -1974,6 +2013,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.components_box.setVisible(not is_up)
         if hasattr(self, "gen_params_block"):
             self.gen_params_block.setVisible(not is_up)
+        if hasattr(self, "prefix_row_w"):
+            self.prefix_row_w.setVisible(not is_up)
         if hasattr(self, "auto_upscale_chk"):
             self.auto_upscale_chk.setVisible(not is_up)
         if hasattr(self, "count_row_w"):
@@ -2265,7 +2306,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._t2i_series_total = 0
         if getattr(self, "_t2i_series_rem", 0) > 0:
             self._t2i_series_rem -= 1
-        self.out_path = ts_filename("am")
+        raw_pfx = re.sub(r"[^0-9A-Za-zА-Яа-яЁё_-]+", "_", self.prefix_edit.text().strip()).strip("_") if hasattr(self, "prefix_edit") else ""
+        use_sub = bool(raw_pfx and hasattr(self, "prefix_subfolder_chk") and self.prefix_subfolder_chk.isChecked())
+        self.out_path = ts_filename(raw_pfx or "am", raw_pfx if use_sub else "")
         self._pending_hist = {
             "mode": "edit" if edit_mode else "txt2img",
             "model": os.path.basename(model),
@@ -4088,13 +4131,24 @@ class MainWindow(QtWidgets.QMainWindow):
                     raise RuntimeError("llama-mtmd-cli not found in archive.")
                 return target
             def run(self_):
+                tmp_png = None
                 try:
                     exe = self_.bin_p or self_._install()
+                    pic_for_cli = self_.pic_p
+                    import tempfile
+                    from PIL import Image, ImageOps
+                    im_v = ImageOps.exif_transpose(Image.open(pic_for_cli)).convert("RGB")
+                    if max(im_v.size) > 1536:
+                        im_v.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+                    fd_t, tmp_png = tempfile.mkstemp(prefix="am_vlm_", suffix=".png")
+                    os.close(fd_t)
+                    im_v.save(tmp_png, "PNG")
+                    pic_for_cli = tmp_png
                     if self_.focus_txt:
                         qp = (f"Опиши на русском языке в виде чистого промпта для нейросети ТОЛЬКО следующий аспект этого изображения: {self_.focus_txt}. Выведи только сам текст промпта без вступлений." if is_ru else f"Describe in English as a clean diffusion generation prompt ONLY the following aspect of this image: {self_.focus_txt}. Output only the prompt text.")
                     else:
                         qp = ("Подробно опиши это изображение на русском языке в виде чистого промпта для нейросети: главный объект, внешность, одежда, поза, фон, освещение, ракурс и стиль. Выведи только сам текст промпта без вступлений." if is_ru else "Describe this image in detail as a clean diffusion generation prompt in English: subject, appearance, clothing, pose, background, lighting, camera angle, and style. Output only the prompt text.")
-                    cmd = [exe, "-m", self_.vlm_p, "--mmproj", self_.mm_p, "--image", self_.pic_p, "-p", qp, "-n", "220", "--temp", "0.3", "-ngl", "99"]
+                    cmd = [exe, "-m", self_.vlm_p, "--mmproj", self_.mm_p, "--image", pic_for_cli, "-p", qp, "-n", "220", "--temp", "0.3", "-ngl", "99"]
                     env = os.environ.copy()
                     bd = os.path.dirname(exe)
                     if sys.platform != "win32":
@@ -4111,6 +4165,12 @@ class MainWindow(QtWidgets.QMainWindow):
                     self_.done.emit(True, clean)
                 except Exception as exc:
                     self_.done.emit(False, str(exc))
+                finally:
+                    if tmp_png and os.path.isfile(tmp_png):
+                        try:
+                            os.remove(tmp_png)
+                        except OSError:
+                            pass
 
         def _on_done(ok: bool, payload: str) -> None:
             self.btn_img2prompt.setEnabled(True)
