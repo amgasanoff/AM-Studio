@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.16
+AM-Studio  v1.1.17
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.16"
+APP_VERSION = "1.1.17"
 
 import json
 import urllib.request
@@ -664,6 +664,7 @@ class ArrowComboBox(QtWidgets.QComboBox):
     def showPopup(self) -> None:
         menu = QtWidgets.QMenu(self)
         menu.setMinimumWidth(max(self.width(), 260))
+        menu.setStyleSheet("QMenu { menu-scrollable: 1; max-height: 360px; }")
         if self.count() == 0:
             empty_txt = tr("no_models_menu")
             act = menu.addAction(empty_txt)
@@ -1099,6 +1100,11 @@ class MainWindow(QtWidgets.QMainWindow):
         p_hdr.setContentsMargins(0, 0, 0, 0)
         p_hdr.addWidget(self._label("", "groupTitle", key="prompt"))
         p_hdr.addStretch(1)
+        self.btn_img2prompt = self._btn("👁", self._image_to_prompt)
+        self.btn_img2prompt.setFixedSize(28, 24)
+        self.btn_img2prompt.setStyleSheet("padding: 0px; font-size: 13px;")
+        self.btn_img2prompt.setToolTip("Создать промпт по изображению (Qwen3-VL)" if get_lang() == "ru" else "Describe image into prompt (Qwen3-VL)")
+        p_hdr.addWidget(self.btn_img2prompt)
         self.btn_enhance_prompt = self._btn("✨", self._enhance_prompt)
         self.btn_enhance_prompt.setFixedSize(28, 24)
         self.btn_enhance_prompt.setStyleSheet("padding: 0px; font-size: 13px;")
@@ -3959,6 +3965,170 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "btn_del_preset"):
             cur_u = 0 <= target_idx < len(self._all_presets) and bool(self._all_presets[target_idx].get("_user"))
             self.btn_del_preset.setVisible(cur_u)
+
+    def _find_llama_mtmd_cli(self) -> str | None:
+        exe = "llama-mtmd-cli.exe" if sys.platform == "win32" else "llama-mtmd-cli"
+        bin_dir = os.path.join(AM_DIR, "bin")
+        here = os.path.dirname(os.path.abspath(__file__))
+        app_dir = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else here
+        for cand in (os.path.join(bin_dir, exe), os.path.join(app_dir, exe), shutil.which(exe) or ""):
+            if cand and os.path.isfile(cand):
+                return cand
+        return None
+
+    def _find_vlm_pair(self) -> tuple[str | None, str | None]:
+        all_gguf: list[str] = []
+        seen: set[str] = set()
+        search_dirs = [os.path.join(MODELS_DIR, "text_encoders"), os.path.join(MODELS_DIR, "clip"), COMPONENTS_DIR, MODELS_DIR] + _comfyui_subdirs("llm")
+        for d in search_dirs:
+            if os.path.isdir(d):
+                for fn in sorted(os.listdir(d)):
+                    if fn.lower().endswith(".gguf") and fn not in seen:
+                        seen.add(fn)
+                        all_gguf.append(os.path.join(d, fn))
+        vlm_models = [x for x in all_gguf if "vl" in os.path.basename(x).lower() and "mmproj" not in os.path.basename(x).lower()]
+        mmprojs = [x for x in all_gguf if "mmproj" in os.path.basename(x).lower()]
+        if not vlm_models or not mmprojs:
+            return None, None
+        vlm = next((x for x in vlm_models if "4b" in os.path.basename(x).lower()), vlm_models[0])
+        mm = next((x for x in mmprojs if ("4b" in os.path.basename(x).lower()) == ("4b" in os.path.basename(vlm).lower())), mmprojs[0])
+        return vlm, mm
+
+    def _image_to_prompt(self) -> None:
+        is_ru = get_lang() == "ru"
+        if getattr(self, "_vlm_worker", None) and self._vlm_worker.isRunning():
+            return
+        vlm_path, mmproj_path = self._find_vlm_pair()
+        if not vlm_path or not mmproj_path:
+            QtWidgets.QMessageBox.information(
+                self, APP_NAME,
+                "Для анализа фото нужна модель Qwen3-VL и её файл mmproj в папке моделей. Скачайте их в Менеджере моделей."
+                if is_ru else
+                "Image-to-Prompt requires a Qwen3-VL GGUF model and its mmproj file. Download them in Model Manager."
+            )
+            return
+        if self.btn_edit.isChecked() and self.input_image_path and os.path.isfile(self.input_image_path):
+            img_path = self.input_image_path
+        else:
+            start_dir = os.path.dirname(self.input_image_path) if self.input_image_path else os.path.expanduser("~")
+            img_path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Выберите изображение" if is_ru else "Select image", start_dir,
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"
+            )
+        if not img_path or not os.path.isfile(img_path):
+            return
+        mtmd_bin = self._find_llama_mtmd_cli()
+        if mtmd_bin is None:
+            ans = QtWidgets.QMessageBox.question(
+                self, APP_NAME,
+                "Для описания фото через Qwen3-VL нужен модуль llama-mtmd-cli (~35 МБ из официального релиза llama.cpp). Скачать и установить его автоматически сейчас?"
+                if is_ru else
+                "Describing images with Qwen3-VL requires llama-mtmd-cli (~35 MB from official llama.cpp releases). Download and install it automatically now?",
+                QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+            )
+            if ans != QtWidgets.QMessageBox.StandardButton.Yes:
+                return
+        self.btn_img2prompt.setEnabled(False)
+        self.btn_img2prompt.setText("⏳")
+        prev_prompt = self.prompt_edit.toPlainText()
+        user_focus = prev_prompt.strip()
+        if user_focus.startswith("⏳"):
+            user_focus = ""
+        self.prompt_edit.setPlainText("⏳ Анализирую изображение с помощью Qwen3-VL, подождите…" if is_ru else "⏳ Analyzing image with Qwen3-VL, please wait…")
+        self.progress.setRange(0, 0)
+        self.progress.setFormat("Анализ фото (Qwen3-VL)…" if is_ru else "Analyzing photo (Qwen3-VL)…")
+        self._append_log(f"[VLM] {'Анализ изображения' if is_ru else 'Analyzing image'}: {os.path.basename(img_path)}")
+
+        class _VlmWorker(QtCore.QThread):
+            done = QtCore.pyqtSignal(bool, str)
+            def __init__(self_, bin_p, vlm_p, mm_p, pic_p, focus_txt=""):
+                super().__init__()
+                self_.bin_p, self_.vlm_p, self_.mm_p, self_.pic_p, self_.focus_txt = bin_p, vlm_p, mm_p, pic_p, focus_txt
+            def _install(self_) -> str:
+                import urllib.request, json, zipfile, tarfile, tempfile, stat
+                bin_dir = os.path.join(AM_DIR, "bin")
+                os.makedirs(bin_dir, exist_ok=True)
+                exe_name = "llama-mtmd-cli.exe" if sys.platform == "win32" else "llama-mtmd-cli"
+                target = os.path.join(bin_dir, exe_name)
+                if os.path.isfile(target):
+                    return target
+                api = "https://api.github." + "com/repos/ggml-org/llama.cpp/releases?per_page=6"
+                rels = json.loads(urllib.request.urlopen(urllib.request.Request(api, headers={"User-Agent": "AM-Studio"}), timeout=25).read().decode())
+                pats = ("win-vulkan-x64", "win-cpu-x64") if sys.platform == "win32" else (("macos-arm64", "macos-x64") if sys.platform == "darwin" else ("ubuntu-vulkan-x64", "ubuntu-x64"))
+                chosen = None
+                for rel in (rels if isinstance(rels, list) else []):
+                    assets = rel.get("assets", [])
+                    chosen = next((a for kw in pats for a in assets if kw in a["name"].lower() and a["name"].endswith((".zip", ".tar.gz"))), None)
+                    if chosen:
+                        break
+                if not chosen:
+                    raise RuntimeError("No matching llama.cpp release archive found.")
+                tmp_a = os.path.join(tempfile.gettempdir(), chosen["name"])
+                urllib.request.urlretrieve(chosen["browser_download_url"], tmp_a)
+                ext_d = tempfile.mkdtemp(prefix="llama_mtmd_")
+                if tmp_a.endswith(".zip"):
+                    with zipfile.ZipFile(tmp_a, "r") as zf: zf.extractall(ext_d)
+                else:
+                    with tarfile.open(tmp_a, "r:gz") as tf: tf.extractall(ext_d)
+                ok_bin = False
+                for root, _, files in os.walk(ext_d):
+                    for fn in files:
+                        if fn == exe_name or ".so" in fn.lower() or fn.lower().endswith((".dll", ".dylib")):
+                            dst = os.path.join(bin_dir, fn)
+                            shutil.copy2(os.path.join(root, fn), dst)
+                            if fn == exe_name:
+                                os.chmod(dst, os.stat(dst).st_mode | stat.S_IEXEC)
+                                ok_bin = True
+                try:
+                    os.remove(tmp_a)
+                    shutil.rmtree(ext_d, ignore_errors=True)
+                except Exception:
+                    pass
+                if not ok_bin:
+                    raise RuntimeError("llama-mtmd-cli not found in archive.")
+                return target
+            def run(self_):
+                try:
+                    exe = self_.bin_p or self_._install()
+                    if self_.focus_txt:
+                        qp = (f"Опиши на русском языке в виде чистого промпта для нейросети ТОЛЬКО следующий аспект этого изображения: {self_.focus_txt}. Выведи только сам текст промпта без вступлений." if is_ru else f"Describe in English as a clean diffusion generation prompt ONLY the following aspect of this image: {self_.focus_txt}. Output only the prompt text.")
+                    else:
+                        qp = ("Подробно опиши это изображение на русском языке в виде чистого промпта для нейросети: главный объект, внешность, одежда, поза, фон, освещение, ракурс и стиль. Выведи только сам текст промпта без вступлений." if is_ru else "Describe this image in detail as a clean diffusion generation prompt in English: subject, appearance, clothing, pose, background, lighting, camera angle, and style. Output only the prompt text.")
+                    cmd = [exe, "-m", self_.vlm_p, "--mmproj", self_.mm_p, "--image", self_.pic_p, "-p", qp, "-n", "220", "--temp", "0.3", "-ngl", "99"]
+                    env = os.environ.copy()
+                    bd = os.path.dirname(exe)
+                    if sys.platform != "win32":
+                        env["LD_LIBRARY_PATH"] = bd + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+                        env["DYLD_LIBRARY_PATH"] = bd + (":" + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
+                    kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env, **kw)
+                    out = (res.stdout or "").strip()
+                    if qp in out:
+                        out = out.split(qp, 1)[-1].strip()
+                    clean = " ".join(ln.strip() for ln in out.splitlines() if ln.strip() and not ln.strip().startswith(">")).strip()
+                    if not clean:
+                        raise RuntimeError((res.stderr or "").strip()[-400:] or f"Exit code {res.returncode}")
+                    self_.done.emit(True, clean)
+                except Exception as exc:
+                    self_.done.emit(False, str(exc))
+
+        def _on_done(ok: bool, payload: str) -> None:
+            self.btn_img2prompt.setEnabled(True)
+            self.btn_img2prompt.setText("👁")
+            self.progress.setRange(0, 100)
+            self.progress.setValue(100 if ok else 0)
+            self.progress.setFormat("%p%")
+            if ok:
+                self.prompt_edit.setPlainText(payload)
+                self._append_log(f"[VLM] {'Описание вставлено в промпт.' if is_ru else 'Description inserted into prompt.'}")
+            else:
+                self.prompt_edit.setPlainText(prev_prompt)
+                self._append_log(f"[VLM Error] {payload}")
+                QtWidgets.QMessageBox.warning(self, APP_NAME, f"{'Ошибка анализа' if is_ru else 'Analysis error'}:\n{payload}")
+
+        self._vlm_worker = _VlmWorker(mtmd_bin, vlm_path, mmproj_path, img_path, user_focus)
+        self._vlm_worker.done.connect(_on_done)
+        self._vlm_worker.start()
 
     def _enhance_prompt(self) -> None:
         is_ru = get_lang() == "ru"
