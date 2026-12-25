@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.18
+AM-Studio  v1.1.19
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.18"
+APP_VERSION = "1.1.19"
 
 import json
 import urllib.request
@@ -2406,7 +2406,23 @@ class MainWindow(QtWidgets.QMainWindow):
         st["cur"] = t
         st["done"] += 1
         self.out_path = t["out"]
-        args = self._build_args(st["model"], st["prompt"], t["w"], t["h"], st["steps"], st["cfg"], True, st["strength"], t["in"])
+        has_vlm = bool((hasattr(self, "llm_combo") and self.llm_combo.currentData()) or (hasattr(self, "llmvision_combo") and self.llmvision_combo.currentData()))
+        tile_prompt = st["prompt"]
+        if has_vlm:
+            has_cyr = bool(re.search(r"[А-Яа-яЁё]", tile_prompt))
+            guard_txt = (
+                " [Реставрируй только мелкие детали этого локального фрагмента в строгом соответствии с общим кадром на втором изображении; категорически не добавляй новые здания, предметы или надписи на пустых участках неба и фона]"
+                if has_cyr else
+                " [Strictly restore fine details of this local crop matching the overall scene in the second reference image; do NOT invent new buildings, objects, or text in empty sky or background areas]"
+            )
+            tile_prompt = tile_prompt + guard_txt
+        eff_str = min(st["strength"], 0.45)
+        args = self._build_args(st["model"], tile_prompt, t["w"], t["h"], st["steps"], st["cfg"], True, eff_str, t["in"])
+        ctx_f = st.get("ctx", "")
+        if has_vlm and ctx_f and os.path.isfile(ctx_f) and "-r" in args:
+            r_idx = args.index("-r")
+            args.insert(r_idx + 2, "-r")
+            args.insert(r_idx + 3, ctx_f)
 
         if "--seed" in args:
             args[args.index("--seed") + 1] = str(st["seed"])
@@ -2881,6 +2897,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     err_msg = "Нехватка видеопамяти (уменьшите размер или закройте браузер)" if is_ru else "Out of VRAM (lower resolution or close apps)"
                 elif "failed to load" in log_low or "cannot open" in log_low or "no such file" in log_low:
                     err_msg = "Не удалось открыть файл/компонент (проверьте энкодеры)" if is_ru else "Failed to open file/component (check encoders)"
+                elif code in (-1073740791, 3221226505) or "c0000409" in log_low:
+                    err_msg = "Сбой видеодрайвера Vulkan (-1073740791) — обновите драйвер GPU или выберите CPU в ⚙" if is_ru else "Vulkan GPU driver crash (-1073740791) — update GPU drivers or switch to CPU in ⚙"
                 else:
                     err_msg = "Ошибка генерации (см. лог ниже)" if is_ru else "Generation failed (see log below)"
                 self.progress.setFormat(err_msg)
