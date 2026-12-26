@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-VERSION="1.1.19"
+VERSION="1.1.20"
 PKG_DIR="$HOME/AM-Studio-git/pkg/am-studio_${VERSION}_amd64"
 
 rm -rf "$PKG_DIR"

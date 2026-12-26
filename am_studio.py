@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.19
+AM-Studio  v1.1.20
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.19"
+APP_VERSION = "1.1.20"
 
 import json
 import urllib.request
@@ -599,8 +599,14 @@ class CompareImageView(QtWidgets.QLabel):
         else:
             ck = (r.width(), r.height(), self.before_pixmap.cacheKey(), self.after_pixmap.cacheKey())
             if getattr(self, "_cmp_cache_key", None) != ck:
-                self._cmp_b_sc = self.before_pixmap.scaled(r.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 self._cmp_a_sc = self.after_pixmap.scaled(r.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                b_fit = self.before_pixmap.scaled(r.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                canvas_b = QtGui.QPixmap(r.size())
+                canvas_b.fill(QtGui.QColor(14, 15, 17))
+                pb = QtGui.QPainter(canvas_b)
+                pb.drawPixmap((r.width() - b_fit.width()) // 2, (r.height() - b_fit.height()) // 2, b_fit)
+                pb.end()
+                self._cmp_b_sc = canvas_b
                 self._cmp_cache_key = ck
             sw = int(r.width() * self.split_ratio)
             sx = r.left() + sw
@@ -754,7 +760,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 cb.setCurrentIndex(0)
             pick(self.vae_combo, "flux2")
             pick(self.llm_combo, "qwen3vl-4b", "mmproj")
-            pick(self.llmvision_combo, "mmproj")
+            pick(self.llmvision_combo, "mmproj-qwen3vl-4b")
+            if self.llmvision_combo.currentIndex() == 0:
+                pick(self.llmvision_combo, "mmproj", "qwen-image")
         elif "flux3" in model_name or "flux-3" in model_name:
             for cb in (self.vae_combo, self.clip_combo, self.llm_combo, self.llmvision_combo):
                 cb.setCurrentIndex(0)
@@ -1278,7 +1286,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.res_combo.addItem(tr(key), (w, h))
             self.res_combo.setItemData(self.res_combo.count() - 1, key, Qt.ItemDataRole.UserRole + 1)
         self.res_combo.setCurrentIndex(0)
-        col_res.addWidget(self.res_combo)
+        self.btn_custom_res = self._btn("✎", self._set_custom_aspect_res)
+        self.btn_custom_res.setFixedSize(30, 32)
+        self.btn_custom_res.setStyleSheet("padding:0px; font-size:13px;")
+        self.btn_custom_res.setToolTip("Задать свой размер с фиксацией пропорций исходного фото" if get_lang() == "ru" else "Set custom size preserving source aspect ratio")
+        col_res.addWidget(self._row(self.res_combo, self.btn_custom_res))
         col_res.addStretch(1)
 
         col_sliders = QtWidgets.QVBoxLayout()
@@ -2153,18 +2165,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.input_label.setText(f"{os.path.basename(path)}{size_hint}")
 
         if orig_w > 0 and orig_h > 0:
-            max_side = 1024
-            if orig_w >= orig_h:
-                tw = max_side
-                th = max(256, int(round((orig_h / orig_w) * max_side / 64.0)) * 64)
-            else:
-                th = max_side
-                tw = max(256, int(round((orig_w / orig_h) * max_side / 64.0)) * 64)
-            label = tr("res_auto", w=tw, h=th)
-            while self.res_combo.count() > 0 and self.res_combo.itemData(0, Qt.ItemDataRole.UserRole + 1) == "auto":
+            self._src_native_wh = (orig_w, orig_h)
+            while self.res_combo.count() > 0 and str(self.res_combo.itemData(0, Qt.ItemDataRole.UserRole + 1)).startswith("auto"):
                 self.res_combo.removeItem(0)
-            self.res_combo.insertItem(0, label, (tw, th))
-            self.res_combo.setItemData(0, "auto", Qt.ItemDataRole.UserRole + 1)
+            tiers = [1024, 1536, 2048] if max(orig_w, orig_h) >= 1600 else ([1024, 1536] if max(orig_w, orig_h) >= 1200 else [1024])
+            ins_idx = 0
+            for ms in tiers:
+                if orig_w >= orig_h:
+                    tw = ms
+                    th = max(256, int(round((orig_h / orig_w) * ms / 16.0)) * 16)
+                else:
+                    th = ms
+                    tw = max(256, int(round((orig_w / orig_h) * ms / 16.0)) * 16)
+                tag_lbl = f"Авто {ms}px ({tw}×{th})" if get_lang() == "ru" else f"Auto {ms}px ({tw}×{th})"
+                self.res_combo.insertItem(ins_idx, tag_lbl, (tw, th))
+                self.res_combo.setItemData(ins_idx, f"auto_{ms}", Qt.ItemDataRole.UserRole + 1)
+                ins_idx += 1
             self.res_combo.setCurrentIndex(0)
 
         if hasattr(self, "hd_tiles_chk"):
@@ -2341,6 +2357,48 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cancel_btn.setEnabled(True)
 
         self._start_sd_process(args)
+
+    def _set_custom_aspect_res(self) -> None:
+        is_ru = get_lang() == "ru"
+        wh = getattr(self, "_src_native_wh", None)
+        if not wh and self.input_image_path and os.path.isfile(self.input_image_path):
+            rdr = QtGui.QImageReader(self.input_image_path)
+            sz = rdr.size()
+            if sz.isValid():
+                wh = (sz.width(), sz.height())
+        if not wh:
+            wh = self.res_combo.currentData() or (1024, 1024)
+        ow, oh = max(64, int(wh[0])), max(64, int(wh[1]))
+        cur_wh = self.res_combo.currentData()
+        cur_long = max(cur_wh) if isinstance(cur_wh, tuple) else 1536
+        dlg = QtWidgets.QInputDialog(self)
+        dlg.setWindowTitle("Точный размер по пропорциям" if is_ru else "Custom aspect-locked size")
+        dlg.setLabelText(
+            f"Исходные пропорции: {ow}×{oh} ({ow/oh:.3f}:1)\n"
+            "Введите желаемую длинную сторону в пикселях (вторая сторона подберётся с шагом 16 px):"
+            if is_ru else
+            f"Source aspect ratio: {ow}×{oh} ({ow/oh:.3f}:1)\n"
+            "Enter target long side in pixels (short side auto-calculated on 16px grid):"
+        )
+        dlg.setInputMode(QtWidgets.QInputDialog.InputMode.IntInput)
+        dlg.setIntRange(512, 4096)
+        dlg.setIntStep(16)
+        dlg.setIntValue(min(4096, max(512, int(round(cur_long / 16.0)) * 16)))
+        if not dlg.exec():
+            return
+        long_side = int(round(dlg.intValue() / 16.0)) * 16
+        if ow >= oh:
+            tw = long_side
+            th = max(256, int(round((oh / ow) * long_side / 16.0)) * 16)
+        else:
+            th = long_side
+            tw = max(256, int(round((ow / oh) * long_side / 16.0)) * 16)
+        while self.res_combo.count() > 0 and self.res_combo.itemData(0, Qt.ItemDataRole.UserRole + 1) == "auto_custom":
+            self.res_combo.removeItem(0)
+        lbl = f"Свой ({tw}×{th})" if is_ru else f"Custom ({tw}×{th})"
+        self.res_combo.insertItem(0, lbl, (tw, th))
+        self.res_combo.setItemData(0, "auto_custom", Qt.ItemDataRole.UserRole + 1)
+        self.res_combo.setCurrentIndex(0)
 
     def _on_hd_tiles_toggled(self, checked: bool) -> None:
         is_ru = get_lang() == "ru"
@@ -2894,7 +2952,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 elif "erroroutofdevicememory" in log_low:
                     err_msg = "Лимит VRAM Vulkan — выберите 768×768 / 512×512 или CPU в ⚙" if is_ru else "Vulkan VRAM limit — use 768×768 / 512×512 or CPU in ⚙"
                 elif "out of memory" in log_low or "errordevicelost" in log_low or "alloc" in log_low:
-                    err_msg = "Нехватка видеопамяти (уменьшите размер или закройте браузер)" if is_ru else "Out of VRAM (lower resolution or close apps)"
+                    err_msg = "Нехватка VRAM / таймаут GPU — уменьшите разрешение (до 1536–2048 px) или включите HD по фрагментам" if is_ru else "Out of VRAM / GPU timeout — lower resolution (1536–2048 px) or enable HD Tiled"
                 elif "failed to load" in log_low or "cannot open" in log_low or "no such file" in log_low:
                     err_msg = "Не удалось открыть файл/компонент (проверьте энкодеры)" if is_ru else "Failed to open file/component (check encoders)"
                 elif code in (-1073740791, 3221226505) or "c0000409" in log_low:
