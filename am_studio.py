@@ -914,6 +914,7 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setViewportMargins(0, 0, 4, 0)
         scroll.setFixedWidth(424 if sys.platform == 'win32' else 418)
 
         body = QtWidgets.QWidget()
@@ -2177,7 +2178,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 else:
                     th = ms
                     tw = max(256, int(round((orig_w / orig_h) * ms / 16.0)) * 16)
-                tag_lbl = f"Авто {ms}px ({tw}×{th})" if get_lang() == "ru" else f"Auto {ms}px ({tw}×{th})"
+                tag_lbl = f"{tw}×{th} (Авто)" if get_lang() == "ru" else f"{tw}×{th} (Auto)"
                 self.res_combo.insertItem(ins_idx, tag_lbl, (tw, th))
                 self.res_combo.setItemData(ins_idx, f"auto_{ms}", Qt.ItemDataRole.UserRole + 1)
                 ins_idx += 1
@@ -3051,6 +3052,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.seed_spin.setSpecialValueText(tr("seed_auto"))
         if hasattr(self, "lbl_count"):
             self.lbl_count.setText("Кол-во" if get_lang() == "ru" else "Count")
+        if hasattr(self, "prefix_edit"):
+            self.prefix_edit.setPlaceholderText("Префикс имени (напр. test1)" if get_lang() == "ru" else "File prefix (e.g. test1)")
+            self.prefix_edit.setToolTip("Префикс к имени файла: prefix_ГГГГММДД_ЧЧММСС.png" if get_lang() == "ru" else "Filename prefix: prefix_YYYYMMDD_HHMMSS.png")
+        if hasattr(self, "prefix_subfolder_chk"):
+            self.prefix_subfolder_chk.setText("В папку" if get_lang() == "ru" else "Subfolder")
+            self.prefix_subfolder_chk.setToolTip("Сохранять в отдельную подпапку outputs/<префикс>/" if get_lang() == "ru" else "Save into dedicated subfolder outputs/<prefix>/")
+        if hasattr(self, "btn_custom_res"):
+            self.btn_custom_res.setToolTip("Задать свой размер с фиксацией пропорций исходного фото" if get_lang() == "ru" else "Set custom size preserving source aspect ratio")
         for idx_r in range(2):
             if not getattr(self, "extra_refs", [None, None])[idx_r]:
                 self._ref_btns[idx_r].setText(tr("ref_add", n=idx_r+2))
@@ -3065,8 +3074,10 @@ class MainWindow(QtWidgets.QMainWindow):
         for ri in range(self.res_combo.count()):
             tag = self.res_combo.itemData(ri, Qt.ItemDataRole.UserRole + 1)
             wh_i = self.res_combo.itemData(ri)
-            if tag == "auto" and isinstance(wh_i, tuple):
-                self.res_combo.setItemText(ri, tr("res_auto", w=wh_i[0], h=wh_i[1]))
+            if isinstance(tag, str) and tag.startswith("auto_") and tag != "auto_custom" and isinstance(wh_i, tuple):
+                self.res_combo.setItemText(ri, f"{wh_i[0]}×{wh_i[1]} (Авто)" if get_lang() == "ru" else f"{wh_i[0]}×{wh_i[1]} (Auto)")
+            elif tag == "auto_custom" and isinstance(wh_i, tuple):
+                self.res_combo.setItemText(ri, f"Свой ({wh_i[0]}×{wh_i[1]})" if get_lang() == "ru" else f"Custom ({wh_i[0]}×{wh_i[1]})")
             elif tag == "hd" and isinstance(wh_i, tuple):
                 self.res_combo.setItemText(ri, tr("res_hd", w=wh_i[0], h=wh_i[1]))
             elif tag == "batch":
@@ -4682,8 +4693,8 @@ def apply_style(app: QtWidgets.QApplication, theme: str | None = None) -> None:
         QMainWindow, QWidget { background-color: #f3f4f7; color: #181a1f; }
         QScrollArea { background: transparent; border: none; }
         QScrollArea > QWidget > QWidget { background: transparent; }
-        QScrollBar:vertical { background: #e6e8ee; width: 10px; margin: 0; }
-        QScrollBar::handle:vertical { background: #c2c6d1; border-radius: 5px; min-height: 24px; }
+        QScrollBar:vertical { background: #e6e8ee; width: 6px; margin: 0; }
+        QScrollBar::handle:vertical { background: #c2c6d1; border-radius: 3px; min-height: 24px; }
         QScrollBar::handle:vertical:hover { background: #a5abb8; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar:horizontal { background: #e6e8ee; height: 10px; margin: 0; }
@@ -4738,8 +4749,8 @@ def apply_style(app: QtWidgets.QApplication, theme: str | None = None) -> None:
     QMainWindow, QWidget { background-color: #141518; color: #e8e8ea; }
     QScrollArea { background: transparent; border: none; }
     QScrollArea > QWidget > QWidget { background: transparent; }
-    QScrollBar:vertical { background: #1b1c20; width: 10px; margin: 0; }
-    QScrollBar::handle:vertical { background: #34363d; border-radius: 5px; min-height: 24px; }
+    QScrollBar:vertical { background: #1b1c20; width: 6px; margin: 0; }
+    QScrollBar::handle:vertical { background: #34363d; border-radius: 3px; min-height: 24px; }
     QScrollBar::handle:vertical:hover { background: #4a4d55; }
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
     QScrollBar:horizontal { background: #1b1c20; height: 10px; margin: 0; }
