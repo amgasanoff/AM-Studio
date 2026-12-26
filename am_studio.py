@@ -914,7 +914,7 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(420 if sys.platform == 'win32' else 400)
+        scroll.setFixedWidth(424 if sys.platform == 'win32' else 418)
 
         body = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(body)
@@ -4711,7 +4711,7 @@ def apply_style(app: QtWidgets.QApplication, theme: str | None = None) -> None:
         #primaryBtn { background: #ed1c24; color: #ffffff; font-weight: 700; border: 1px solid #ed1c24; }
         #primaryBtn:hover { background: #d9161e; }
         #primaryBtn:disabled { background: #f3a6a9; color: #ffffff; border-color: #f3a6a9; }
-        QProgressBar { background: #ffffff; border: 1px solid #cfd4df; border-radius: 6px; text-align: center; color: #111827; }
+        QProgressBar { background: #ffffff; border: 1px solid #cfd4df; border-radius: 6px; text-align: center; color: #111827; font-size: 11px; padding: 0 6px; }
         QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #c8141b, stop:1 #ed1c24); border-radius: 5px; }
         QPlainTextEdit, QTextEdit { background: #ffffff; border: 1px solid #cfd4df; border-radius: 7px; padding: 6px; color: #181a1f; }
         #logView { font-family: 'JetBrains Mono','DejaVu Sans Mono',monospace; font-size: 12px; }
@@ -4786,7 +4786,7 @@ def apply_style(app: QtWidgets.QApplication, theme: str | None = None) -> None:
     #primaryBtn:disabled { background: #5a2326; color: #b8898c; border-color: #5a2326; }
 
     QProgressBar { background: #202228; border: 1px solid #30323a; border-radius: 6px;
-                   text-align: center; color: #ffffff; }
+                   text-align: center; color: #ffffff; font-size: 11px; padding: 0 6px; }
     QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
                        stop:0 #b3141b, stop:1 #ed1c24); border-radius: 5px; }
 
