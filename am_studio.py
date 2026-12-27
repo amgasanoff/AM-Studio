@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.20
+AM-Studio  v1.1.21
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.20"
+APP_VERSION = "1.1.21"
 
 import json
 import urllib.request
@@ -2631,18 +2631,20 @@ class MainWindow(QtWidgets.QMainWindow):
         limit = max(1536, int(max_side))
         non_ascii = not path.isascii()
         need_scale = allow_downscale and sz.isValid() and max(sz.width(), sz.height()) > limit
-        if need_scale or is_tiff or non_ascii:
-            if need_scale:
-                scaled_sz = sz.scaled(limit, limit, Qt.AspectRatioMode.KeepAspectRatio)
-                reader.setScaledSize(scaled_sz)
-            img = reader.read()
-            if not img.isNull():
-                import tempfile
-                tmp_dir = tempfile.gettempdir() if (non_ascii and tempfile.gettempdir().isascii()) else AM_DIR
-                os.makedirs(tmp_dir, exist_ok=True)
-                fd, tmp_in = tempfile.mkstemp(prefix="am_in_", suffix=".png", dir=tmp_dir)
-                os.close(fd)
-                if img.save(tmp_in, "PNG"):
+        if need_scale:
+            scaled_sz = sz.scaled(limit, limit, Qt.AspectRatioMode.KeepAspectRatio)
+            reader.setScaledSize(scaled_sz)
+        img = reader.read()
+        is_non_rgb = (not img.isNull()) and (img.isGrayscale() or img.depth() not in (24, 32) or img.hasAlphaChannel())
+        if (not img.isNull()) and (need_scale or is_tiff or non_ascii or is_non_rgb):
+            if is_non_rgb:
+                img = img.convertToFormat(QtGui.QImage.Format.Format_RGB888)
+            import tempfile
+            tmp_dir = tempfile.gettempdir() if (non_ascii and tempfile.gettempdir().isascii()) else AM_DIR
+            os.makedirs(tmp_dir, exist_ok=True)
+            fd, tmp_in = tempfile.mkstemp(prefix="am_in_", suffix=".png", dir=tmp_dir)
+            os.close(fd)
+            if img.save(tmp_in, "PNG"):
                     self._temp_input_files = getattr(self, "_temp_input_files", []) + [tmp_in]
                     if need_scale:
                         self._append_log(f"[Info] Исходное фото сжато до {img.width()}x{img.height()} для защиты VRAM." if get_lang() == "ru" else f"[Info] Source image resized to {img.width()}x{img.height()} to protect VRAM.")
@@ -3925,14 +3927,17 @@ class MainWindow(QtWidgets.QMainWindow):
             t_val = ed_pr_title.text().strip()
             items = self._load_user_presets()
             if kind == "user" and t_val and 0 <= u_idx < len(items):
-                items[u_idx] = {
+                prev_u = items[u_idx]
+                upd_u = dict(prev_u)
+                upd_u.update({
                     "title": t_val,
                     "prompt": ed_pr_prompt.toPlainText().strip(),
                     "neg": ed_pr_neg.text().strip(),
                     "steps": sp_steps.value(),
                     "cfg": round(sp_cfg.value(), 1),
                     "strength": round(sp_str.value(), 2),
-                }
+                })
+                items[u_idx] = upd_u
                 self._write_user_presets(items)
                 self._reload_presets_combo(select_title=t_val)
                 _refill_pr_editor(u_idx)
@@ -4359,12 +4364,25 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         items = [x for x in self._load_user_presets() if x.get("title") != title]
         cur_mode = "edit" if (hasattr(self, "btn_edit") and self.btn_edit.isChecked()) else "create"
+        saved_loras = []
+        if hasattr(self, "lora_combo") and self.lora_combo.currentData():
+            saved_loras.append({
+                "name": os.path.basename(self.lora_combo.currentData()),
+                "weight": round(self.lora_weight.value(), 2) if hasattr(self, "lora_weight") else 0.8,
+            })
+        for r_w, e_cb, e_sp in getattr(self, "extra_lora_slots", []):
+            if r_w.isVisible() and e_cb.currentData():
+                saved_loras.append({
+                    "name": os.path.basename(e_cb.currentData()),
+                    "weight": round(e_sp.value(), 2),
+                })
         items.insert(0, {
             "title": title,
             "mode": cur_mode,
             "model": self.model_combo.currentText() if hasattr(self, "model_combo") else "",
-            "lora": os.path.basename(self.lora_combo.currentData()) if (hasattr(self, "lora_combo") and self.lora_combo.currentData()) else "",
-            "lora_w": round(self.lora_weight.value(), 2) if hasattr(self, "lora_weight") else 0.8,
+            "lora": saved_loras[0]["name"] if saved_loras else "",
+            "lora_w": saved_loras[0]["weight"] if saved_loras else 0.8,
+            "loras": saved_loras,
             "prompt": prompt,
             "neg": self.neg_prompt_edit.text().strip(),
             "steps": self.steps_slider.value(),
@@ -4403,13 +4421,45 @@ class MainWindow(QtWidgets.QMainWindow):
                 mi = self.model_combo.findText(m_saved)
                 if mi >= 0 and mi != self.model_combo.currentIndex():
                     self.model_combo.setCurrentIndex(mi)
-            l_saved = str(pr.get("lora", "")).strip()
-            if l_saved and hasattr(self, "lora_combo"):
-                li = self.lora_combo.findText(l_saved)
-                if li >= 0:
-                    self.lora_combo.setCurrentIndex(li)
-                if pr.get("lora_w") is not None and hasattr(self, "lora_weight"):
-                    self.lora_weight.setValue(float(pr["lora_w"]))
+            loras_list = []
+            raw_loras = pr.get("loras")
+            if isinstance(raw_loras, list):
+                for entry in raw_loras:
+                    if isinstance(entry, dict) and entry.get("name"):
+                        loras_list.append((str(entry["name"]).strip(), float(entry.get("weight", 0.8))))
+            elif str(pr.get("lora", "")).strip():
+                loras_list.append((str(pr.get("lora", "")).strip(), float(pr.get("lora_w", 0.8) or 0.8)))
+            if hasattr(self, "lora_combo"):
+                self.lora_combo.blockSignals(True)
+                self.lora_combo.setCurrentIndex(0)
+                self.lora_combo.blockSignals(False)
+                for s_idx in range(len(getattr(self, "extra_lora_slots", []))):
+                    self._remove_extra_lora_slot(s_idx)
+                slot_idx = 0
+                for l_name, l_w in loras_list:
+                    if slot_idx == 0:
+                        li = self.lora_combo.findText(l_name)
+                        if li >= 0:
+                            self.lora_combo.blockSignals(True)
+                            self.lora_combo.setCurrentIndex(li)
+                            self.lora_combo.blockSignals(False)
+                            if hasattr(self, "lora_weight"):
+                                self.lora_weight.setValue(l_w)
+                            slot_idx += 1
+                    else:
+                        slots = getattr(self, "extra_lora_slots", [])
+                        if slot_idx - 1 < len(slots):
+                            r_w, e_cb, e_sp = slots[slot_idx - 1]
+                            ei = e_cb.findText(l_name)
+                            if ei >= 0:
+                                r_w.setVisible(True)
+                                e_cb.blockSignals(True)
+                                e_cb.setCurrentIndex(ei)
+                                e_cb.blockSignals(False)
+                                e_sp.setValue(l_w)
+                                slot_idx += 1
+                if hasattr(self, "btn_add_lora"):
+                    self.btn_add_lora.setEnabled(any(not r.isVisible() for r, _, _ in getattr(self, "extra_lora_slots", [])))
         if pr.get("prompt"):
             self.prompt_edit.setPlainText(pr["prompt"])
         self.neg_prompt_edit.setText(pr.get("neg", ""))
