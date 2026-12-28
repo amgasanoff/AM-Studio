@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.21
+AM-Studio  v1.1.22
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.21"
+APP_VERSION = "1.1.22"
 
 import json
 import urllib.request
@@ -1103,7 +1103,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.up_scale_group.addButton(self.btn_up_4x_mode)
         self.btn_up_2x_mode.clicked.connect(lambda: self._update_generate_btn_label())
         self.btn_up_4x_mode.clicked.connect(lambda: self._update_generate_btn_label())
-        uv.addWidget(self._row(self.btn_up_2x_mode, self.btn_up_4x_mode))
+        self.btn_up_custom_mode = self._btn("\u270e 1.3x / %" if get_lang() == "ru" else "\u270e Scale x/%")
+        self.btn_up_custom_mode.setCheckable(True)
+        self.up_scale_group.addButton(self.btn_up_custom_mode)
+        self.btn_up_custom_mode.clicked.connect(self._configure_custom_upscale)
+        uv.addWidget(self._row(self.btn_up_2x_mode, self.btn_up_4x_mode, self.btn_up_custom_mode))
         self.upscale_block.setVisible(False)
         v.addWidget(self.upscale_block)
 
@@ -2004,8 +2008,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_generate_btn_label(self) -> None:
         is_ru = get_lang() == "ru"
         if hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked():
-            m = 4 if (hasattr(self, "btn_up_4x_mode") and self.btn_up_4x_mode.isChecked()) else 2
-            self.generate_btn.setText(f"Увеличить {m}x" if is_ru else f"Upscale {m}x")
+            if hasattr(self, "btn_up_custom_mode") and self.btn_up_custom_mode.isChecked():
+                cf = float(getattr(self, "_custom_up_factor", 1.3))
+                self.generate_btn.setText(f"Увеличить {cf:.2f}x ({int(round(cf*100))}%)" if is_ru else f"Upscale {cf:.2f}x ({int(round(cf*100))}%)")
+            else:
+                m = 4 if (hasattr(self, "btn_up_4x_mode") and self.btn_up_4x_mode.isChecked()) else 2
+                self.generate_btn.setText(f"Увеличить {m}x" if is_ru else f"Upscale {m}x")
         else:
             self.generate_btn.setText(tr("generate"))
 
@@ -2248,7 +2256,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Исполняемый файл sd-cli не найден.\nУстановите stable-diffusion.cpp." if get_lang() == "ru" else "sd-cli executable not found.\nPlease install stable-diffusion.cpp.")
             return
         if hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked():
-            mult = 4 if (hasattr(self, "btn_up_4x_mode") and self.btn_up_4x_mode.isChecked()) else 2
+            is_cust_up = bool(hasattr(self, "btn_up_custom_mode") and self.btn_up_custom_mode.isChecked())
+            cf = float(getattr(self, "_custom_up_factor", 1.3))
+            mult = (4 if cf > 2.0 else 2) if is_cust_up else (4 if (hasattr(self, "btn_up_4x_mode") and self.btn_up_4x_mode.isChecked()) else 2)
+            self._upscale_exact_factor = cf if is_cust_up else None
             if getattr(self, "_batch_files", None):
                 self._start_loaded_batch(f"up{mult}")
                 return
@@ -2366,44 +2377,161 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._start_sd_process(args)
 
-    def _set_custom_aspect_res(self) -> None:
+    def _open_scale_calculator(self, for_upscale: bool = False):
         is_ru = get_lang() == "ru"
         wh = getattr(self, "_src_native_wh", None)
-        if not wh and self.input_image_path and os.path.isfile(self.input_image_path):
-            rdr = QtGui.QImageReader(self.input_image_path)
+        ref_p = self.input_image_path or self.current_image_path
+        if not wh and ref_p and os.path.isfile(ref_p):
+            rdr = QtGui.QImageReader(ref_p)
+            rdr.setAutoTransform(True)
             sz = rdr.size()
             if sz.isValid():
                 wh = (sz.width(), sz.height())
         if not wh:
             wh = self.res_combo.currentData() or (1024, 1024)
         ow, oh = max(64, int(wh[0])), max(64, int(wh[1]))
+
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("Масштаб и размер (Topaz-калькулятор)" if is_ru else "Scale & Size Calculator")
+        dlg.setMinimumWidth(430)
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.setSpacing(10)
+
+        src_mp = (ow * oh) / 1_000_000.0
+        lbl_src = QtWidgets.QLabel(f"{'Исходный размер:' if is_ru else 'Source size:'} {ow} x {oh} px ({src_mp:.2f} {'Мп' if is_ru else 'MP'}, {ow/oh:.3f}:1)")
+        lbl_src.setStyleSheet("font-weight: bold;")
+        lay.addWidget(lbl_src)
+
+        rb_factor = QtWidgets.QRadioButton("По множителю / проценту (например, 1.3x = 130%)" if is_ru else "By scale factor / % (e.g. 1.3x = 130%)")
+        rb_px = QtWidgets.QRadioButton("По длинной стороне в пикселях (px)" if is_ru else "By target long side in pixels (px)")
+        rb_factor.setChecked(for_upscale)
+        rb_px.setChecked(not for_upscale)
+        lay.addWidget(rb_factor)
+        lay.addWidget(rb_px)
+
+        row_f = QtWidgets.QHBoxLayout()
+        sp_factor = QtWidgets.QDoubleSpinBox()
+        sp_factor.setRange(0.25, 4.00)
+        sp_factor.setSingleStep(0.05)
+        sp_factor.setDecimals(2)
+        sp_factor.setSuffix(" x")
+        sp_factor.setValue(float(getattr(self, "_custom_up_factor", 1.30)) if for_upscale else 1.30)
+        sp_pct = QtWidgets.QSpinBox()
+        sp_pct.setRange(25, 400)
+        sp_pct.setSingleStep(5)
+        sp_pct.setSuffix(" %")
+        sp_pct.setValue(int(round(sp_factor.value() * 100)))
+        row_f.addWidget(self._label("Множитель:" if is_ru else "Factor:"))
+        row_f.addWidget(sp_factor)
+        row_f.addWidget(sp_pct)
+        lay.addLayout(row_f)
+
+        row_p = QtWidgets.QHBoxLayout()
         cur_wh = self.res_combo.currentData()
         cur_long = max(cur_wh) if isinstance(cur_wh, tuple) else 1536
-        dlg = QtWidgets.QInputDialog(self)
-        dlg.setWindowTitle("Точный размер по пропорциям" if is_ru else "Custom aspect-locked size")
-        dlg.setLabelText(
-            f"Исходные пропорции: {ow}×{oh} ({ow/oh:.3f}:1)\n"
-            "Введите желаемую длинную сторону в пикселях (вторая сторона подберётся с шагом 16 px):"
-            if is_ru else
-            f"Source aspect ratio: {ow}×{oh} ({ow/oh:.3f}:1)\n"
-            "Enter target long side in pixels (short side auto-calculated on 16px grid):"
-        )
-        dlg.setInputMode(QtWidgets.QInputDialog.InputMode.IntInput)
-        dlg.setIntRange(512, 4096)
-        dlg.setIntStep(16)
-        dlg.setIntValue(min(4096, max(512, int(round(cur_long / 16.0)) * 16)))
-        if not dlg.exec():
+        sp_long = QtWidgets.QSpinBox()
+        sp_long.setRange(512, 8192 if for_upscale else 4096)
+        sp_long.setSingleStep(16)
+        sp_long.setSuffix(" px")
+        sp_long.setValue(min(4096, max(512, int(round(cur_long / 16.0)) * 16)))
+        row_p.addWidget(self._label("Длинная сторона:" if is_ru else "Long side:"))
+        row_p.addWidget(sp_long)
+        lay.addLayout(row_p)
+
+        lbl_calc = QtWidgets.QLabel("")
+        lbl_calc.setWordWrap(True)
+        lbl_calc.setStyleSheet("background: rgba(128,128,128,0.16); padding: 10px; border-radius: 6px; font-weight: 600;")
+        lay.addWidget(lbl_calc)
+
+        state_res = {"tw": ow, "th": oh, "factor": sp_factor.value()}
+
+        def _recalc():
+            use_f = rb_factor.isChecked()
+            sp_factor.setEnabled(use_f)
+            sp_pct.setEnabled(use_f)
+            sp_long.setEnabled(not use_f)
+            if use_f:
+                f_val = sp_factor.value()
+                raw_w, raw_h = ow * f_val, oh * f_val
+                if for_upscale:
+                    tw, th = max(16, int(round(raw_w))), max(16, int(round(raw_h)))
+                else:
+                    tw = max(256, int(round(raw_w / 16.0)) * 16)
+                    th = max(256, int(round(raw_h / 16.0)) * 16)
+            else:
+                ls = sp_long.value()
+                if not for_upscale:
+                    ls = int(round(ls / 16.0)) * 16
+                if ow >= oh:
+                    tw = ls
+                    th = max(16, int(round((oh / ow) * ls)) if for_upscale else int(round((oh / ow) * ls / 16.0)) * 16)
+                else:
+                    th = ls
+                    tw = max(16, int(round((ow / oh) * ls)) if for_upscale else int(round((ow / oh) * ls / 16.0)) * 16)
+            f_val = max(tw, th) / float(max(ow, oh))
+            state_res["tw"], state_res["th"], state_res["factor"] = tw, th, f_val
+            mp = (tw * th) / 1_000_000.0
+            mm_w = tw * 25.4 / 300.0
+            mm_h = th * 25.4 / 300.0
+            pct_i = int(round(f_val * 100))
+            lbl_calc.setText(
+                f"{'Итог:' if is_ru else 'Output:'} {tw} x {th} px  |  {mp:.2f} {'Мп' if is_ru else 'MP'} ({f_val:.2f}x / {pct_i}%)\n"
+                f"{'Печать при 300 PPI:' if is_ru else 'Print at 300 PPI:'} {mm_w:.0f} x {mm_h:.0f} {'мм' if is_ru else 'mm'} ({mm_w/10:.1f} x {mm_h/10:.1f} {'см' if is_ru else 'cm'})"
+            )
+
+        def _on_factor_chg(v):
+            sp_pct.blockSignals(True)
+            sp_pct.setValue(int(round(v * 100)))
+            sp_pct.blockSignals(False)
+            _recalc()
+
+        def _on_pct_chg(v):
+            sp_factor.blockSignals(True)
+            sp_factor.setValue(v / 100.0)
+            sp_factor.blockSignals(False)
+            _recalc()
+
+        sp_factor.valueChanged.connect(_on_factor_chg)
+        sp_pct.valueChanged.connect(_on_pct_chg)
+        sp_long.valueChanged.connect(lambda _v: _recalc())
+        rb_factor.toggled.connect(lambda _c: _recalc())
+        _recalc()
+
+        btns = QtWidgets.QHBoxLayout()
+        b_cancel = self._btn("Отмена" if is_ru else "Cancel", dlg.reject)
+        b_apply = self._btn("Применить" if is_ru else "Apply", dlg.accept)
+        b_apply.setObjectName("primaryBtn")
+        btns.addStretch(1)
+        btns.addWidget(b_cancel)
+        btns.addWidget(b_apply)
+        lay.addLayout(btns)
+
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return None
+        return state_res
+
+    def _configure_custom_upscale(self) -> None:
+        res = self._open_scale_calculator(for_upscale=True)
+        if res is None:
+            if hasattr(self, "btn_up_2x_mode"):
+                self.btn_up_2x_mode.setChecked(True)
+            self._update_generate_btn_label()
             return
-        long_side = int(round(dlg.intValue() / 16.0)) * 16
-        if ow >= oh:
-            tw = long_side
-            th = max(256, int(round((oh / ow) * long_side / 16.0)) * 16)
-        else:
-            th = long_side
-            tw = max(256, int(round((ow / oh) * long_side / 16.0)) * 16)
+        self._custom_up_factor = res["factor"]
+        if hasattr(self, "btn_up_custom_mode"):
+            self.btn_up_custom_mode.setText(f"\u270e {res['factor']:.2f}x")
+            self.btn_up_custom_mode.setChecked(True)
+        self._update_generate_btn_label()
+
+    def _set_custom_aspect_res(self) -> None:
+        is_ru = get_lang() == "ru"
+        res = self._open_scale_calculator(for_upscale=False)
+        if res is None:
+            return
+        tw, th = res["tw"], res["th"]
         while self.res_combo.count() > 0 and self.res_combo.itemData(0, Qt.ItemDataRole.UserRole + 1) == "auto_custom":
             self.res_combo.removeItem(0)
-        lbl = f"Свой ({tw}×{th})" if is_ru else f"Custom ({tw}×{th})"
+        lbl = f"Свой ({tw}x{th})" if is_ru else f"Custom ({tw}x{th})"
         self.res_combo.insertItem(0, lbl, (tw, th))
         self.res_combo.setItemData(0, "auto_custom", Qt.ItemDataRole.UserRole + 1)
         self.res_combo.setCurrentIndex(0)
@@ -2858,7 +2986,19 @@ class MainWindow(QtWidgets.QMainWindow):
             up_mname = getattr(self, "_upscale_model_name", "")
             self._upscale_model_name = ""
             is_native_2x = ("2x" in up_mname or "x2" in up_mname) and ("4x" not in up_mname and "x4" not in up_mname)
-            if up_src and up_mult == 2 and not is_native_2x and os.path.isfile(self.out_path):
+            exact_cf = getattr(self, "_upscale_exact_factor", None)
+            if not getattr(self, "_batch_active", False):
+                self._upscale_exact_factor = None
+            if up_src and exact_cf and os.path.isfile(up_src) and os.path.isfile(self.out_path):
+                from PIL import Image, ImageOps
+                im_s = ImageOps.exif_transpose(Image.open(up_src))
+                tw = max(16, int(round(im_s.width * exact_cf)))
+                th = max(16, int(round(im_s.height * exact_cf)))
+                im_u = Image.open(self.out_path).convert("RGB")
+                if im_u.size != (tw, th):
+                    im_u = im_u.resize((tw, th), Image.Resampling.LANCZOS)
+                    im_u.save(self.out_path, "PNG")
+            elif up_src and up_mult == 2 and not is_native_2x and os.path.isfile(self.out_path):
                 img4 = QtGui.QImage(self.out_path)
                 if not img4.isNull() and img4.width() >= 4 and img4.height() >= 4:
                     img2 = img4.scaled(img4.width() // 2, img4.height() // 2,
