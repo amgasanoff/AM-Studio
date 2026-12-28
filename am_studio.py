@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v1.1.22
+AM-Studio  v1.1.23
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "1.1.22"
+APP_VERSION = "1.1.23"
 
 import json
 import urllib.request
@@ -3238,7 +3238,7 @@ class MainWindow(QtWidgets.QMainWindow):
         cur_m = "upscale" if (hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked()) else ("edit" if self.btn_edit.isChecked() else "txt")
         self.set_mode(cur_m)
         if not self.current_image_path:
-            self.image_view.setText(tr("img_placeholder"))
+            self._apply_placeholder()
         self._update_history_panel(self.current_image_path)
 
     def _switch_language_live(self, new_lang: str, dlg=None) -> None:
@@ -3261,8 +3261,21 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "btn_diff_overlay"):
             self.btn_diff_overlay.setChecked(False)
             self.btn_diff_overlay.setVisible(False)
-        self.image_view.setText("Изображение появится здесь после генерации" if get_lang() == "ru" else "Generated image will appear here")
         self.image_view.setPixmap(QPixmap())
+        self.image_view.setTextFormat(Qt.TextFormat.RichText)
+        self.image_view.setText((
+            "Быстрый старт в AM-Studio за 3 шага\n\n"
+            "1. Скачайте модель: нажмите «Скачать модели…» слева вверху (FLUX.2 Klein — для генерации, Fibo 2.0 — для реставрации фото).\n"
+            "2. Выберите режим: «Создать» (по тексту), «Редактировать» (правка/реставрация) или «Увеличить» (апскейл 2x/4x).\n"
+            "3. Запустите: введите промпт или выберите Пресет, перетащите фото в это окно и нажмите «Сгенерировать».\n\n"
+            "Подробная инструкция по всем инструментам — кнопка «?» вверху панели."
+            if get_lang() == "ru" else
+            "AM-Studio 3-Step Quick Start\n\n"
+            "1. Download a model: click «Download models…» at the top left (FLUX.2 Klein for creation, Fibo 2.0 for photo restoration).\n"
+            "2. Choose a mode: «Create» (text-to-image), «Edit» (restore/edit photo), or «Upscale» (2x/4x super-resolution).\n"
+            "3. Generate: enter a prompt or pick a Preset, drag & drop a photo here, and click «Generate».\n\n"
+            "Full guide to all tools — click «?» at the top of the panel."
+        ).replace("\n", "<br>"))
         if hasattr(self, "edit_cur_btn"):
             self.edit_cur_btn.setEnabled(False)
         self.btn_rot_left.setEnabled(False)
