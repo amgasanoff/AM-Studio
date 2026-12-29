@@ -16,6 +16,19 @@ HF = "https://huggingface." + "co"
 
 MODEL_CATALOG = [
     {
+        "title_ru": "Wan 2.1 T2V 1.3B (Q4_K_M · 6–8 ГБ VRAM · Генерация Видео 2–3 сек)",
+        "title_en": "Wan 2.1 T2V 1.3B (Q4_K_M · 6–8 GB VRAM · Text-to-Video 2–3s)",
+        "desc_ru": "Лёгкая и быстрая видеомодель от Alibaba для роликов 2–3 сек (33–49 кадров, 16 fps) во вкладке «Видео». Работает даже на 6–8 ГБ VRAM.",
+        "desc_en": "Fast lightweight Alibaba video model for 2–3s clips (33–49 frames, 16 fps) in the Video tab. Runs even on 6–8 GB VRAM.",
+        "size_ru": "~4.6 ГБ", "size_en": "~4.6 GB",
+        "main_file": "wan2.1_t2v_1.3b-q4_k_m.gguf",
+        "files": [
+            ("models", "wan2.1_t2v_1.3b-q4_k_m.gguf", f"{HF}/calcuis/wan-1.3b-gguf/resolve/main/wan2.1_t2v_1.3b-q4_k_m.gguf"),
+            ("components", "umt5-xxl-encoder-Q4_K_M.gguf", f"{HF}/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"),
+            ("components", "wan_2.1_vae.safetensors", f"{HF}/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors"),
+        ],
+    },
+    {
         "title_ru": "FLUX.2 Klein 4B (Q4_K_M · 6–8 ГБ VRAM · Текст и Фото)",
         "title_en": "FLUX.2 Klein 4B (Q4_K_M · 6–8 GB VRAM · Text & Photo)",
         "desc_ru": "Универсальная быстрая модель (4 шага, CFG 1.0): создание по тексту + редактирование фото. Для видеокарт 6–8 ГБ.",
@@ -298,7 +311,7 @@ class ModelDownloadWorker(QtCore.QThread):
                 continue
             part = dest + ".part"
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "AM-Studio/1.2.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "AM-Studio/2.0.0"})
                 with urllib.request.urlopen(req, timeout=30, context=_SSL_CTX) as resp:
                     tot = int(resp.headers.get("Content-Length") or 0)
                     done, t0 = 0, time.time()
