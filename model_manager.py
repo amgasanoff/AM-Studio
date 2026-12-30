@@ -16,6 +16,19 @@ HF = "https://huggingface." + "co"
 
 MODEL_CATALOG = [
     {
+        "title_ru": "Wan 2.2 TI2V 5B (Q4_K_M · Текст в Видео + Оживление фото I2V)",
+        "title_en": "Wan 2.2 TI2V 5B (Q4_K_M · Text-to-Video + Image-to-Video)",
+        "desc_ru": "Новейшая гибридная модель Wan 2.2: генерирует видео по тексту, оживляет фото (I2V) и делает переход между первым и последним кадром (FLF2V).",
+        "desc_en": "Latest hybrid Wan 2.2 model: supports Text-to-Video, Image-to-Video (I2V), and First+Last Frame interpolation (FLF2V).",
+        "size_ru": "~7.8 ГБ", "size_en": "~7.8 GB",
+        "main_file": "Wan2.2-TI2V-5B-Q4_K_M.gguf",
+        "files": [
+            ("models", "Wan2.2-TI2V-5B-Q4_K_M.gguf", f"{HF}/unsloth/Wan2.2-TI2V-5B-GGUF/resolve/main/Wan2.2-TI2V-5B-Q4_K_M.gguf"),
+            ("components", "umt5-xxl-encoder-Q4_K_M.gguf", f"{HF}/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"),
+            ("components", "wan2.2_vae.safetensors", f"{HF}/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors"),
+        ],
+    },
+    {
         "title_ru": "Wan 2.1 T2V 1.3B (Q4_K_M · 6–8 ГБ VRAM · Генерация Видео 2–3 сек)",
         "title_en": "Wan 2.1 T2V 1.3B (Q4_K_M · 6–8 GB VRAM · Text-to-Video 2–3s)",
         "desc_ru": "Лёгкая и быстрая видеомодель от Alibaba для роликов 2–3 сек (33–49 кадров, 16 fps) во вкладке «Видео». Работает даже на 6–8 ГБ VRAM.",
@@ -311,7 +324,7 @@ class ModelDownloadWorker(QtCore.QThread):
                 continue
             part = dest + ".part"
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "AM-Studio/2.0.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "AM-Studio/2.1.0"})
                 with urllib.request.urlopen(req, timeout=30, context=_SSL_CTX) as resp:
                     tot = int(resp.headers.get("Content-Length") or 0)
                     done, t0 = 0, time.time()

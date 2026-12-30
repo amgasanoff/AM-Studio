@@ -23,7 +23,7 @@ jobs:
       - name: Install PyQt6, Pillow & PyInstaller
         run: |
           python -m pip install --upgrade pip
-          pip install PyQt6 pillow pyinstaller
+          pip install PyQt6 pillow certifi pyinstaller
 
       - name: Download latest stable-diffusion.cpp Windows Vulkan binary
         shell: pwsh
@@ -37,6 +37,12 @@ jobs:
           Write-Host "Downloading $($asset.name)..."
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "sd-vulkan.zip"
           Expand-Archive -Path "sd-vulkan.zip" -DestinationPath "sd-bin" -Force
+          $cpuAsset = $rel.assets | Where-Object { $_.name -match "win-cpu-x64.*\.zip$" } | Select-Object -First 1
+          if ($cpuAsset) {
+            Write-Host "Downloading $($cpuAsset.name)..."
+            Invoke-WebRequest -Uri $cpuAsset.browser_download_url -OutFile "sd-cpu.zip"
+            Expand-Archive -Path "sd-cpu.zip" -DestinationPath "sd-cpu-bin" -Force
+          }
 
       - name: Build AM-Studio.exe with PyInstaller
         shell: pwsh
@@ -53,6 +59,10 @@ jobs:
           $distDir = "dist\AM-Studio"
           Get-ChildItem -Path "sd-bin" -Recurse -File | Where-Object { $_.Extension -in ".exe", ".dll" } | ForEach-Object {
             Copy-Item $_.FullName -Destination $distDir -Force
+          }
+          $cpuExe = Get-ChildItem -Path "sd-cpu-bin" -Recurse -Filter "sd-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($cpuExe) {
+            Copy-Item $cpuExe.FullName -Destination (Join-Path $distDir "sd-cli-cpu.exe") -Force
           }
           Copy-Item "LICENSE" -Destination $distDir -Force
           Copy-Item "README.md" -Destination $distDir -Force

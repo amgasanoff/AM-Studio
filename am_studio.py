@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v2.0.0
+AM-Studio  v2.1.0
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 import json
 import urllib.request
@@ -818,14 +818,26 @@ class MainWindow(QtWidgets.QMainWindow):
         elif "wan" in model_name:
             for cb in (self.vae_combo, self.clip_combo, self.llm_combo, self.llmvision_combo):
                 cb.setCurrentIndex(0)
-            pick(self.vae_combo, "wan")
+            if "2.2" in model_name or "2_2" in model_name:
+                pick(self.vae_combo, "wan2.2")
+            else:
+                pick(self.vae_combo, "wan_2.1")
+                if self.vae_combo.currentIndex() == 0:
+                    pick(self.vae_combo, "wan2.1")
+            if self.vae_combo.currentIndex() == 0:
+                pick(self.vae_combo, "wan")
             pick(self.llm_combo, "umt5")
             if self.llm_combo.currentIndex() == 0:
                 pick(self.llm_combo, "t5xxl")
+        elif "ltx" in model_name:
+            for cb in (self.vae_combo, self.clip_combo, self.llm_combo, self.llmvision_combo):
+                cb.setCurrentIndex(0)
+            pick(self.vae_combo, "ltx")
+            pick(self.llm_combo, "t5xxl")
         else:
             for cb in (self.vae_combo, self.clip_combo, self.llm_combo, self.llmvision_combo):
                 cb.setCurrentIndex(0)
-        is_modern = ("fibo2" in model_name) or ("flux" in model_name) or ("qwen" in model_name) or ("ideogram" in model_name) or ("z_image" in model_name) or ("z-image" in model_name) or ("krea2" in model_name) or ("krea-2" in model_name) or ("iris-3b" in model_name) or ("iris_3b" in model_name) or ("minimax" in model_name) or ("wan" in model_name)
+        is_modern = ("fibo2" in model_name) or ("flux" in model_name) or ("qwen" in model_name) or ("ideogram" in model_name) or ("z_image" in model_name) or ("z-image" in model_name) or ("krea2" in model_name) or ("krea-2" in model_name) or ("iris-3b" in model_name) or ("iris_3b" in model_name) or ("minimax" in model_name) or ("wan" in model_name) or ("ltx" in model_name)
         if hasattr(self, "neg_block"):
             self.neg_block.setVisible(not is_modern)
         if hasattr(self, "strength_widget"):
@@ -843,9 +855,18 @@ class MainWindow(QtWidgets.QMainWindow):
             elif "z_image" in model_name or "z-image" in model_name:
                 self.steps_slider.setValue(8)
                 self.cfg_slider.setValue(10)
+            elif "ltx" in model_name:
+                self.steps_slider.setValue(8 if "distilled" in model_name else 20)
+                self.cfg_slider.setValue(10 if "distilled" in model_name else 30)
             elif "wan" in model_name:
                 self.steps_slider.setValue(16)
                 self.cfg_slider.setValue(50)
+                if hasattr(self, "vid_res_combo"):
+                    target_res = (832, 480) if ("2.2" in model_name or "2_2" in model_name) else (640, 368)
+                    for ri in range(self.vid_res_combo.count()):
+                        if self.vid_res_combo.itemData(ri) == target_res:
+                            self.vid_res_combo.setCurrentIndex(ri)
+                            break
             elif "minimax" in model_name:
                 self.steps_slider.setValue(6)
                 self.cfg_slider.setValue(10)
@@ -912,21 +933,19 @@ class MainWindow(QtWidgets.QMainWindow):
         lay.addWidget(head)
         lay.addStretch(1)
 
-        self.mode_group = QtWidgets.QButtonGroup(self)
-        self.mode_group.setExclusive(True)
-        self.btn_txt = self._btn("", key="mode_create")
-        self.btn_edit = self._btn("", key="mode_edit")
-        self.btn_upscale_mode = self._btn("", key="mode_upscale")
+        self.top_section_group = QtWidgets.QButtonGroup(self)
+        self.top_section_group.setExclusive(True)
+        self.btn_top_photo = self._btn("🖼 Фото" if get_lang() == "ru" else "🖼 Photo")
         self.btn_video_mode = self._btn("🎬 Видео" if get_lang() == "ru" else "🎬 Video")
-        for mb, m_id in ((self.btn_txt, "txt"), (self.btn_edit, "edit"), (self.btn_upscale_mode, "upscale"), (self.btn_video_mode, "video")):
+        for mb, sec in ((self.btn_top_photo, "photo"), (self.btn_video_mode, "video")):
             mb.setObjectName("topTabBtn")
             mb.setCheckable(True)
             mb.setMinimumHeight(34)
             mb.setCursor(Qt.CursorShape.PointingHandCursor)
-            mb.clicked.connect(lambda _c=False, mid=m_id: self.set_mode(mid))
-            self.mode_group.addButton(mb)
+            mb.clicked.connect(lambda _c=False, sc=sec: self._switch_top_section(sc))
+            self.top_section_group.addButton(mb)
             lay.addWidget(mb)
-        self.btn_txt.setChecked(True)
+        self.btn_top_photo.setChecked(True)
 
         self.btn_top_models = self._btn("⬇ Модели" if get_lang() == "ru" else "⬇ Models", self.open_model_manager)
         self.btn_top_models.setObjectName("topTabBtn")
@@ -1006,6 +1025,48 @@ class MainWindow(QtWidgets.QMainWindow):
         v = QtWidgets.QVBoxLayout(body)
         v.setContentsMargins(4, 4, 4, 4)
         v.setSpacing(10)
+
+        is_ru_lp = get_lang() == "ru"
+        self.photo_submode_w = QtWidgets.QWidget()
+        ps_v = QtWidgets.QVBoxLayout(self.photo_submode_w)
+        ps_v.setContentsMargins(0, 0, 0, 0)
+        ps_v.setSpacing(4)
+        ps_v.addWidget(self._label("", "groupTitle", key="mode"))
+        self.mode_group = QtWidgets.QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.btn_txt = self._btn("", key="mode_create")
+        self.btn_edit = self._btn("", key="mode_edit")
+        self.btn_upscale_mode = self._btn("", key="mode_upscale")
+        for mb, m_id in ((self.btn_txt, "txt"), (self.btn_edit, "edit"), (self.btn_upscale_mode, "upscale")):
+            mb.setCheckable(True)
+            mb.setMinimumHeight(30)
+            mb.setStyleSheet("padding: 2px 6px; font-size: 12px;")
+            mb.clicked.connect(lambda _c=False, mid=m_id: self.set_mode(mid))
+            self.mode_group.addButton(mb)
+        self.btn_txt.setChecked(True)
+        ps_v.addWidget(self._row(self.btn_txt, self.btn_edit, self.btn_upscale_mode))
+        v.addWidget(self.photo_submode_w)
+
+        self.video_submode_w = QtWidgets.QWidget()
+        vs_v = QtWidgets.QVBoxLayout(self.video_submode_w)
+        vs_v.setContentsMargins(0, 0, 0, 0)
+        vs_v.setSpacing(4)
+        vs_v.addWidget(self._label("Режим видео" if is_ru_lp else "Video mode", "groupTitle"))
+        self.vid_type_group = QtWidgets.QButtonGroup(self)
+        self.vid_type_group.setExclusive(True)
+        self.btn_vid_t2v = self._btn("📝 Текст" if is_ru_lp else "📝 Text")
+        self.btn_vid_i2v = self._btn("🖼 Оживить" if is_ru_lp else "🖼 I2V")
+        self.btn_vid_flf = self._btn("🎞 1-й + Конец" if is_ru_lp else "🎞 1st + End")
+        for vb_btn, vt_id in ((self.btn_vid_t2v, "t2v"), (self.btn_vid_i2v, "i2v"), (self.btn_vid_flf, "flf2v")):
+            vb_btn.setCheckable(True)
+            vb_btn.setMinimumHeight(30)
+            vb_btn.setStyleSheet("padding: 2px 6px; font-size: 12px;")
+            vb_btn.clicked.connect(lambda _c=False, m=vt_id: self._set_vid_type(m))
+            self.vid_type_group.addButton(vb_btn)
+        self.btn_vid_t2v.setChecked(True)
+        vs_v.addWidget(self._row(self.btn_vid_t2v, self.btn_vid_i2v, self.btn_vid_flf))
+        self.video_submode_w.setVisible(False)
+        v.addWidget(self.video_submode_w)
 
         # --- Модель ---
         self.base_model_block = QtWidgets.QWidget()
@@ -1154,12 +1215,28 @@ class MainWindow(QtWidgets.QMainWindow):
         vv = QtWidgets.QVBoxLayout(self.video_block)
         vv.setContentsMargins(0, 4, 0, 0)
         vv.setSpacing(6)
-        vv.addWidget(self._label("Длительность и размер кадра (16 FPS)" if get_lang() == "ru" else "Duration & Frame Size (16 FPS)", "groupTitle"))
+        is_ru_v = get_lang() == "ru"
+        self._vid_start_img = None
+        self._vid_end_img = None
+        self.vid_imgs_w = QtWidgets.QWidget()
+        vi_l = QtWidgets.QHBoxLayout(self.vid_imgs_w)
+        vi_l.setContentsMargins(0, 0, 0, 0)
+        vi_l.setSpacing(6)
+        self.btn_vid_start = self._btn("🖼 Старт. кадр…" if is_ru_v else "🖼 Start frame…", lambda: self._pick_vid_frame(False))
+        self.btn_vid_start.setMinimumHeight(30)
+        self.btn_vid_end = self._btn("🏁 Конеч. кадр…" if is_ru_v else "🏁 End frame…", lambda: self._pick_vid_frame(True))
+        self.btn_vid_end.setMinimumHeight(30)
+        self.btn_vid_end.setVisible(False)
+        vi_l.addWidget(self.btn_vid_start, 1)
+        vi_l.addWidget(self.btn_vid_end, 1)
+        self.vid_imgs_w.setVisible(False)
+        vv.addWidget(self.vid_imgs_w)
+        vv.addWidget(self._label("Длительность и размер кадра (16 FPS)" if is_ru_v else "Duration & Frame Size (16 FPS)", "groupTitle"))
         self.vid_frames_combo = ArrowComboBox()
         self.vid_frames_combo.setMinimumHeight(32)
-        self.vid_frames_combo.addItem("2.1 сек (33 кадра)" if get_lang() == "ru" else "2.1 sec (33 frames)", 33)
-        self.vid_frames_combo.addItem("1.1 сек (17 кадров)" if get_lang() == "ru" else "1.1 sec (17 frames)", 17)
-        self.vid_frames_combo.addItem("3.1 сек (49 кадров)" if get_lang() == "ru" else "3.1 sec (49 frames)", 49)
+        self.vid_frames_combo.addItem("2.1 сек (33 кадра)" if is_ru_v else "2.1 sec (33 frames)", 33)
+        self.vid_frames_combo.addItem("1.1 сек (17 кадров)" if is_ru_v else "1.1 sec (17 frames)", 17)
+        self.vid_frames_combo.addItem("3.1 сек (49 кадров)" if is_ru_v else "3.1 sec (49 frames)", 49)
         self.vid_res_combo = ArrowComboBox()
         self.vid_res_combo.setMinimumHeight(32)
         self.vid_res_combo.addItem("640×368 (16:9)", (640, 368))
@@ -1169,8 +1246,6 @@ class MainWindow(QtWidgets.QMainWindow):
         vv.addWidget(self._row(self.vid_frames_combo, self.vid_res_combo))
         self.video_block.setVisible(False)
         v.addWidget(self.video_block)
-
-
 
         # --- Пресеты ---
         self.presets_block = QtWidgets.QWidget()
@@ -1571,10 +1646,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_brush_save.clicked.connect(self._apply_brush_edits)
         bp_lay.addWidget(self.btn_brush_save)
         self.brush_panel.setVisible(False)
-        self.btn_vid_play = self._btn("⏸ Пауза" if get_lang() == "ru" else "⏸ Pause", self._toggle_video_playback)
-        self.btn_vid_play.setFixedHeight(28)
-        self.btn_vid_play.setVisible(False)
-        top_bar.addWidget(self.btn_vid_play)
+
         top_bar.addWidget(self.brush_panel)
         v.addLayout(top_bar)
 
@@ -1627,6 +1699,32 @@ class MainWindow(QtWidgets.QMainWindow):
         bv.addWidget(self.batch_grid, 1)
         self.center_stack.addWidget(batch_page)
         v.addWidget(self.center_stack, stretch=1)
+
+        self.vid_timeline_w = QtWidgets.QWidget()
+        tl_l = QtWidgets.QHBoxLayout(self.vid_timeline_w)
+        tl_l.setContentsMargins(2, 0, 2, 0)
+        tl_l.setSpacing(6)
+        self.lbl_vid_cur_t = QtWidgets.QLabel("00:00.0")
+        self.lbl_vid_cur_t.setStyleSheet("font-family: monospace; font-size: 11.5px;")
+        self.vid_scrub_sl = QtWidgets.QSlider(Qt.Orientation.Horizontal)
+        self.vid_scrub_sl.setRange(0, 1000)
+        self.vid_scrub_sl.sliderPressed.connect(self._on_vid_scrub_start)
+        self.vid_scrub_sl.sliderMoved.connect(self._on_vid_scrub_move)
+        self.vid_scrub_sl.sliderReleased.connect(self._on_vid_scrub_end)
+        self.lbl_vid_tot_t = QtWidgets.QLabel("00:00.0")
+        self.lbl_vid_tot_t.setStyleSheet("font-family: monospace; font-size: 11.5px;")
+
+        self.btn_vid_play = self._btn("⏸", self._toggle_video_playback)
+        self.btn_vid_play.setFixedSize(32, 24)
+        self.btn_vid_play.setStyleSheet("padding: 0px; font-weight: bold; font-size: 13px;")
+        self.btn_vid_play.setToolTip("Пауза / Продолжить" if get_lang() == "ru" else "Pause / Play")
+        self.btn_vid_play.setVisible(False)
+        tl_l.addWidget(self.btn_vid_play)
+        tl_l.addWidget(self.lbl_vid_cur_t)
+        tl_l.addWidget(self.vid_scrub_sl, 1)
+        tl_l.addWidget(self.lbl_vid_tot_t)
+        self.vid_timeline_w.setVisible(False)
+        v.addWidget(self.vid_timeline_w)
 
         is_ru = get_lang() == "ru"
         self.btn_rot_left = self._btn("⟲", lambda: self.rotate_current_view(-90))
@@ -1753,10 +1851,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 if bn not in seen_m:
                     seen_m.add(bn)
                     raw_m.append(f)
+        is_vid_m = bool(hasattr(self, "btn_video_mode") and self.btn_video_mode.isChecked())
+        vid_keys = ("wan", "ltx", "hunyuan", "mochi", "cogvideo")
+        if is_vid_m:
+            raw_m = [f for f in raw_m if any(k in os.path.basename(f).lower() for k in vid_keys)]
+        else:
+            raw_m = [f for f in raw_m if not any(k in os.path.basename(f).lower() for k in vid_keys)]
         files = sorted(raw_m, key=lambda p: os.path.basename(p).lower())
+        self.model_combo.blockSignals(True)
         self.model_combo.clear()
         for f in files:
             self.model_combo.addItem(os.path.basename(f), f)
+        self.model_combo.blockSignals(False)
         if current:
             idx = self.model_combo.findData(current)
             if idx >= 0:
@@ -2101,18 +2207,57 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.generate_btn.setText(tr("generate"))
 
+    def _switch_top_section(self, sec: str) -> None:
+        if sec == "video":
+            self.btn_video_mode.setChecked(True)
+            self.set_mode("video")
+        else:
+            self.btn_top_photo.setChecked(True)
+            sub = "upscale" if self.btn_upscale_mode.isChecked() else ("edit" if self.btn_edit.isChecked() else "txt")
+            self.set_mode(sub)
+
+    def _current_vid_type(self) -> str:
+        if hasattr(self, "btn_vid_flf") and self.btn_vid_flf.isChecked():
+            return "flf2v"
+        if hasattr(self, "btn_vid_i2v") and self.btn_vid_i2v.isChecked():
+            return "i2v"
+        return "t2v"
+
+    def _set_vid_type(self, vt: str) -> None:
+        if vt in ("i2v", "flf2v") and hasattr(self, "model_combo"):
+            cur_low = self.model_combo.currentText().lower()
+            if "t2v" in cur_low and "ti2v" not in cur_low:
+                for i in range(self.model_combo.count()):
+                    it_low = self.model_combo.itemText(i).lower()
+                    if any(k in it_low for k in ("ti2v", "i2v", "ltx")):
+                        self.model_combo.setCurrentIndex(i)
+                        break
+
+        self.vid_imgs_w.setVisible(vt in ("i2v", "flf2v"))
+        self.btn_vid_end.setVisible(vt == "flf2v")
+        if vt in ("i2v", "flf2v") and not getattr(self, "_vid_start_img", None) and self.input_image_path and os.path.isfile(self.input_image_path):
+            self._vid_start_img = self.input_image_path
+            bn = os.path.basename(self._vid_start_img)
+            self.btn_vid_start.setText(f"🖼 {bn[:14]}…" if len(bn) > 15 else f"🖼 {bn}")
+        if not self.current_image_path and not getattr(self, "_vid_start_img", None):
+            self._apply_placeholder()
+
     def set_mode(self, mode) -> None:
         if isinstance(mode, bool):
             mode = "edit" if mode else "txt"
         is_ru = get_lang() == "ru"
         is_edit, is_up, is_vid = (mode == "edit"), (mode == "upscale"), (mode == "video")
+        self.photo_submode_w.setVisible(not is_vid)
+        self.video_submode_w.setVisible(is_vid)
+        self.refresh_models()
+        self._auto_select_components()
         if hasattr(self, "base_model_block"):
             self.base_model_block.setVisible(not is_up)
         self.edit_block.setVisible(is_edit or is_up)
         if hasattr(self, "upscale_block"):
             self.upscale_block.setVisible(is_up)
         if hasattr(self, "video_block"):
-            self.video_block.setVisible(is_vid)
+            self.video_block.setVisible(is_vid and self._current_vid_type() != "swap")
         if hasattr(self, "presets_block"):
             self.presets_block.setVisible((not is_up) and (not is_vid))
             if not is_vid:
@@ -2158,9 +2303,17 @@ class MainWindow(QtWidgets.QMainWindow):
                     break
             if hasattr(self, "models_hint"):
                 self.models_hint.hide()
-        elif hasattr(self, "models_hint") and self.model_combo.count() > 0:
-            self.models_hint.setStyleSheet("")
-            self.models_hint.hide()
+        else:
+            if hasattr(self, "models_hint") and self.model_combo.count() > 0:
+                self.models_hint.setStyleSheet("")
+                self.models_hint.hide()
+            if any(k in self.model_combo.currentText().lower() for k in ("wan", "ltx")):
+                for i in range(self.model_combo.count()):
+                    if not any(k in self.model_combo.itemText(i).lower() for k in ("wan", "ltx")):
+                        self.model_combo.setCurrentIndex(i)
+                        break
+        if is_vid:
+            pass
         elif is_up:
             if not self.input_image_path and not getattr(self, "_batch_files", None):
                 self.clear_input_image()
@@ -2354,6 +2507,8 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
 
     def on_generate(self) -> None:
+        if self.sender() is self.generate_btn:
+            self._auto_cpu_retried = False
         if self.sd_cli is None:
             QtWidgets.QMessageBox.critical(
                 self, APP_NAME,
@@ -2969,6 +3124,30 @@ class MainWindow(QtWidgets.QMainWindow):
             args += ["--lora-model-dir", l_dir]
         return args
 
+    def _pick_vid_frame(self, is_end: bool = False) -> None:
+        is_ru = get_lang() == "ru"
+        start_d = _read_config().get("last_img_dir", "") or HOME
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            ("Выберите конечный кадр" if is_ru else "Select end frame") if is_end else ("Выберите стартовый кадр" if is_ru else "Select start frame"),
+            start_d,
+            "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)"
+        )
+        if not path or not os.path.isfile(path):
+            return
+        _write_config({"last_img_dir": os.path.dirname(path)})
+        bn = os.path.basename(path)
+        short = f"{bn[:14]}…" if len(bn) > 15 else bn
+        if is_end:
+            self._vid_end_img = path
+            self.btn_vid_end.setText(f"🏁 {short}")
+            self.btn_vid_end.setToolTip(path)
+        else:
+            self._vid_start_img = path
+            self.btn_vid_start.setText(f"🖼 {short}")
+            self.btn_vid_start.setToolTip(path)
+            self.display_image(path)
+
     def _start_video_generation(self) -> None:
         is_ru = get_lang() == "ru"
         model = self.model_combo.currentData()
@@ -2994,7 +3173,34 @@ class MainWindow(QtWidgets.QMainWindow):
         os.makedirs(out_dir, exist_ok=True)
         self.out_path = os.path.join(out_dir, f"{raw_pfx or 'am_vid'}_{stamp}.webp")
 
+        v_type = self._current_vid_type()
+        v_start = getattr(self, "_vid_start_img", None) or self.input_image_path
+        v_end = getattr(self, "_vid_end_img", None)
+        m_low_v = os.path.basename(model).lower()
+        if v_type in ("i2v", "flf2v") and ("t2v" in m_low_v and "ti2v" not in m_low_v):
+            msg = (
+                f"Модель «{os.path.basename(model)}» поддерживает только генерацию видео по тексту (T2V).\n\n"
+                "Для оживления фото (I2V) выберите или скачайте в Менеджере моделей «Wan 2.2 TI2V 5B» или «LTX-Video 2B Distilled». Открыть вкладку «⬇ Модели»?"
+                if is_ru else
+                f"The model '{os.path.basename(model)}' is Text-to-Video (T2V) only.\n\n"
+                "For Image-to-Video (I2V), select or download 'Wan 2.2 TI2V 5B' or 'LTX-Video 2B Distilled' in Model Manager. Open «⬇ Models» now?"
+            )
+            if ask_yes_no(self, APP_NAME, msg):
+                self.open_model_manager()
+            return
+        if v_type in ("i2v", "flf2v") and (not v_start or not os.path.isfile(v_start)):
+            QtWidgets.QMessageBox.warning(self, APP_NAME, "Выберите стартовое фото для оживления!" if is_ru else "Select a starting image first!")
+            return
+        if v_type == "flf2v" and (not v_end or not os.path.isfile(v_end)):
+            QtWidgets.QMessageBox.warning(self, APP_NAME, "Выберите конечный кадр для режима Первый + Последний кадр!" if is_ru else "Select an end frame for First + Last Frame mode!")
+            return
         args = ["-M", "vid_gen", "--diffusion-model", model, "--offload-to-cpu", "-p", prompt]
+        if v_type in ("i2v", "flf2v") and v_start:
+            prep_s = self._prepare_edit_input(v_start, max(W, H))
+            args += ["-i", prep_s]
+        if v_type == "flf2v" and v_end:
+            prep_e = self._prepare_edit_input(v_end, max(W, H))
+            args += ["--end-img", prep_e]
         neg = self.neg_prompt_edit.text().strip()
         if neg:
             args += ["-n", neg]
@@ -3019,16 +3225,72 @@ class MainWindow(QtWidgets.QMainWindow):
         self.cancel_btn.setEnabled(True)
         self._start_sd_process(args)
 
+    @staticmethod
+    def _fmt_sec(sec: float) -> str:
+        sec = max(0.0, float(sec))
+        m = int(sec // 60)
+        return f"{m:02d}:{(sec - m * 60):04.1f}"
+
+    def _on_vid_scrub_start(self) -> None:
+        self._vid_scrubbing = True
+        tm = getattr(self, "_cv_vid_timer", None)
+        if tm is not None and tm.isActive():
+            tm.stop()
+
+    def _on_vid_scrub_move(self, val: int) -> None:
+        dur = float(getattr(self, "_cv_vid_dur", 0.0))
+        if hasattr(self, "lbl_vid_cur_t"):
+            self.lbl_vid_cur_t.setText(self._fmt_sec(dur * (val / 1000.0)))
+        c = getattr(self, "_cv_vid_cap", None)
+        tot_f = int(getattr(self, "_cv_vid_tot_f", 0))
+        if c is not None and tot_f > 0:
+            import cv2
+            c.set(cv2.CAP_PROP_POS_FRAMES, min(tot_f - 1, max(0, int(round((val / 1000.0) * (tot_f - 1))))))
+            ok, fr = c.read()
+            if ok and fr is not None:
+                rgb = cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)
+                h, w, ch = rgb.shape
+                qi = QtGui.QImage(rgb.data, w, h, ch * w, QtGui.QImage.Format.Format_RGB888).copy()
+                self.image_view.setPixmap(QPixmap.fromImage(qi).scaled(self.image_view.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+
+    def _on_vid_scrub_end(self) -> None:
+        self._vid_scrubbing = False
+        if hasattr(self, "btn_vid_play"):
+            self.btn_vid_play.setText("▶")
+
     def _toggle_video_playback(self) -> None:
+        is_ru = get_lang() == "ru"
+        tm = getattr(self, "_cv_vid_timer", None)
+        if tm is not None:
+            if tm.isActive():
+                tm.stop(); self.btn_vid_play.setText("▶")
+            else:
+                tm.start(); self.btn_vid_play.setText("⏸")
+            return
         mv = getattr(self, "_active_movie", None)
         if mv is None:
             return
         is_ru = get_lang() == "ru"
         paused = mv.state() == QtGui.QMovie.MovieState.Running
         mv.setPaused(paused)
-        self.btn_vid_play.setText(("▶ Продолжить" if is_ru else "▶ Play") if paused else ("⏸ Пауза" if is_ru else "⏸ Pause"))
+        self.btn_vid_play.setText(("▶") if paused else ("⏸"))
 
     def _stop_video_movie(self) -> None:
+        tm = getattr(self, "_cv_vid_timer", None)
+        if tm is not None:
+            try:
+                tm.stop()
+                tm.deleteLater()
+            except Exception:
+                pass
+            self._cv_vid_timer = None
+        cap = getattr(self, "_cv_vid_cap", None)
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception:
+                pass
+            self._cv_vid_cap = None
         mv = getattr(self, "_active_movie", None)
         if mv is not None:
             try:
@@ -3039,6 +3301,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._active_movie = None
         if hasattr(self, "btn_vid_play"):
             self.btn_vid_play.setVisible(False)
+        if hasattr(self, "vid_timeline_w"):
+            self.vid_timeline_w.setVisible(False)
 
     def on_cancel(self) -> None:
         self._batch_active = False
@@ -3283,6 +3547,17 @@ class MainWindow(QtWidgets.QMainWindow):
                     err_msg = "Нехватка VRAM / таймаут GPU — уменьшите разрешение (до 1536–2048 px) или включите HD по фрагментам" if is_ru else "Out of VRAM / GPU timeout — lower resolution (1536–2048 px) or enable HD Tiled"
                 elif "failed to load" in log_low or "cannot open" in log_low or "no such file" in log_low:
                     err_msg = "Не удалось открыть файл/компонент (проверьте энкодеры)" if is_ru else "Failed to open file/component (check encoders)"
+                elif code in (-1073741511, 3221225785) or "c0000139" in log_low:
+                    cpu_cand = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
+                    if _load_device() != "cpu" and os.path.isfile(cpu_cand) and not getattr(self, "_auto_cpu_retried", False):
+                        self._auto_cpu_retried = True
+                        _save_device("cpu")
+                        self._append_log("[Info] Vulkan 1.3 недоступен на этом ПК — автоматически переключаюсь на Процессор (CPU)…" if is_ru else "[Info] Vulkan 1.3 unavailable — automatically switching to CPU mode…")
+                        QtCore.QTimer.singleShot(150, self.on_generate)
+                        return
+                    err_msg = "Нет поддержки Vulkan 1.3 / старый драйвер GPU (-1073741511) — выберите Процессор (CPU) в ⚙" if is_ru else "Vulkan 1.3 / GPU driver not supported (-1073741511) — switch to CPU in ⚙"
+                elif code in (-1073741511, 3221225785) or "c0000139" in log_low:
+                    err_msg = "Нет поддержки Vulkan 1.3 / старый драйвер GPU (-1073741511) — выберите Процессор (CPU) в ⚙" if is_ru else "Vulkan 1.3 / GPU driver not supported (-1073741511) — switch to CPU in ⚙"
                 elif code in (-1073740791, 3221226505) or "c0000409" in log_low:
                     err_msg = "Сбой видеодрайвера Vulkan (-1073740791) — обновите драйвер GPU или выберите CPU в ⚙" if is_ru else "Vulkan GPU driver crash (-1073740791) — update GPU drivers or switch to CPU in ⚙"
                 else:
@@ -3363,6 +3638,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _retranslate_ui(self) -> None:
         self.lang_btn.setText("EN" if get_lang() == "ru" else "RU")
+        if hasattr(self, "btn_top_photo"):
+            self.btn_top_photo.setText("🖼 Фото" if get_lang() == "ru" else "🖼 Photo")
         if hasattr(self, "btn_top_models"):
             self.btn_top_models.setText("⬇ Модели" if get_lang() == "ru" else "⬇ Models")
         if hasattr(self, "btn_video_mode"):
@@ -3433,7 +3710,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _open_image_from_canvas(self) -> None:
         if hasattr(self, "btn_video_mode") and self.btn_video_mode.isChecked():
-            self.open_model_manager()
+            if self.model_combo.count() == 0:
+                self.open_model_manager()
+            else:
+                self._pick_vid_frame(False)
             return
         if hasattr(self, "btn_txt") and self.btn_txt.isChecked():
             self.btn_edit.setChecked(True)
@@ -3459,7 +3739,8 @@ class MainWindow(QtWidgets.QMainWindow):
         has_vid_m = any(any(k in self.model_combo.itemText(i).lower() for k in ("wan", "ltx")) for i in range(self.model_combo.count())) if hasattr(self, "model_combo") else False
         is_edit_or_up = bool(
             (hasattr(self, "btn_edit") and self.btn_edit.isChecked()) or
-            (hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked())
+            (hasattr(self, "btn_upscale_mode") and self.btn_upscale_mode.isChecked()) or
+            (is_vid and self._current_vid_type() in ("i2v", "flf2v"))
         )
         is_ru = get_lang() == "ru"
         c_title = "#1f2937" if CURRENT_THEME == "light" else "#e5e7eb"
@@ -3477,7 +3758,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 if hasattr(self, wb):
                     getattr(self, wb).setEnabled(False)
             return
-        if not is_edit_or_up:
+        if is_vid and not is_edit_or_up:
+            t_head = "Генерация видео за 3 шага" if is_ru else "Video Generation in 3 Steps"
+            t_l1 = "1. Выберите сценарий вверху слева: «Текст» (с нуля), «Оживить» (анимация фото) или «1-й + Конец» (переход между двумя кадрами)." if is_ru else "1. Pick a workflow at top-left: «Text» (T2V), «I2V» (animate photo), or «1st + End» (interpolate between two frames)."
+            t_l2 = "2. Выберите видеомодель (Wan 2.2 TI2V 5B или Wan 2.1 T2V), длительность (17–49 кадров) и размер кадра." if is_ru else "2. Choose a video model (Wan 2.2 TI2V 5B or Wan 2.1 T2V), duration (17–49 frames), and resolution."
+            t_l3 = "3. Опишите сюжет и движение камеры в промпте и нажмите «🎬 Сгенерировать видео» (экспорт в MP4, AVI, WebP и GIF — кнопка 💾)." if is_ru else "3. Describe the scene and camera motion in the prompt and click «🎬 Generate Video» (save as MP4, AVI, WebP, or GIF via 💾)."
+            html = f"<div style='text-align:left;max-width:460px;margin:auto;line-height:1.55;font-size:13px;color:{c_sub};'><div style='font-size:15px;font-weight:700;margin-bottom:8px;color:{c_title};'>{t_head}</div><br>{t_l1}<br>{t_l2}<br>{t_l3}</div>"
+        elif not is_edit_or_up:
             t_head = "Быстрый старт за 3 шага" if is_ru else "3-Step Quick Start"
             t_l1 = "1. Откройте вкладку «⬇ Модели» вверху (FLUX.2 Klein — для фото, Fibo 2.0 — для реставрации, Wan 2.1 — для видео)." if is_ru else "1. Open «⬇ Models» at the top (FLUX.2 Klein for photos, Fibo 2.0 for restoration, Wan 2.1 for video)."
             t_l2 = "2. Выберите режим: «Создать», «Редактировать» или «Увеличить»." if is_ru else "2. Pick a mode: «Create», «Edit», or «Upscale»."
@@ -3707,11 +3994,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process.readyRead.connect(self._read_output)
         self.process.finished.connect(self._on_finished)
         self.process.errorOccurred.connect(self._on_error)
+        cli_bin = self.sd_cli
         if _load_device() == "cpu":
+            cpu_cand = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
+            if os.path.isfile(cpu_cand):
+                cli_bin = cpu_cand
             args = [a for a in args if a != "--offload-to-cpu"] + ["--backend", "cpu", "--params-backend", "cpu"]
             self._append_log("[Info] Режим вычислений: Процессор (CPU, --backend cpu)." if get_lang() == "ru" else "[Info] Compute backend: CPU (--backend cpu).")
-        self.process.setWorkingDirectory(os.path.dirname(self.sd_cli) or HOME)
-        self.process.start(self.sd_cli, args)
+        self.process.setWorkingDirectory(os.path.dirname(cli_bin) or HOME)
+        self.process.start(cli_bin, args)
         if not self.process.waitForStarted(5000):
             self._append_log("!! Не удалось запустить процесс." if get_lang() == "ru" else "!! Failed to start process.")
             self.progress.setRange(0, 100)
@@ -3781,6 +4072,53 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def display_image(self, path: str) -> None:
         self._stop_video_movie()
+        if path.lower().endswith((".mp4", ".avi", ".mov", ".mkv", ".webm")):
+            try:
+                import cv2
+                cap = cv2.VideoCapture(path)
+                if cap.isOpened():
+                    fps = cap.get(cv2.CAP_PROP_FPS)
+                    fps = float(fps) if (fps and 1.0 <= fps <= 120.0) else 24.0
+                    tot_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                    dur_s = round(tot_f / fps, 1) if tot_f > 0 else 0.0
+                    self._cv_vid_cap, self._cv_vid_fps, self._cv_vid_tot_f, self._cv_vid_dur = cap, fps, tot_f, dur_s
+                    self.current_image_path, self.current_pixmap = path, None
+                    self.image_view.clear_brush(); self.image_view.reset_zoom(); self.image_view.set_compare(None, None, False); self.image_view.setText("")
+                    for wb in ("btn_canvas_open", "btn_split_compare", "btn_diff_overlay", "btn_brush"):
+                        if hasattr(self, wb): getattr(self, wb).setVisible(False)
+                    if hasattr(self, "btn_vid_play"):
+                        self.btn_vid_play.setText("⏸"); self.btn_vid_play.setVisible(True)
+                    if hasattr(self, "vid_timeline_w"):
+                        self.lbl_vid_tot_t.setText(self._fmt_sec(dur_s)); self.lbl_vid_cur_t.setText("00:00.0")
+                        self.vid_scrub_sl.setValue(0); self.vid_timeline_w.setVisible(tot_f > 1)
+                    def _next_cv():
+                        if getattr(self, "_vid_scrubbing", False): return
+                        c = getattr(self, "_cv_vid_cap", None)
+                        if c is None: return
+                        ok, fr = c.read()
+                        if not ok:
+                            c.set(cv2.CAP_PROP_POS_FRAMES, 0); ok, fr = c.read()
+                        if ok and fr is not None:
+                            pos_f = int(c.get(cv2.CAP_PROP_POS_FRAMES) or 0)
+                            if tot_f > 1 and hasattr(self, "vid_scrub_sl"):
+                                self.vid_scrub_sl.blockSignals(True)
+                                self.vid_scrub_sl.setValue(min(1000, int(round(pos_f * 1000 / max(1, tot_f)))))
+                                self.vid_scrub_sl.blockSignals(False)
+                                self.lbl_vid_cur_t.setText(self._fmt_sec(pos_f / fps))
+                            rgb = cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)
+                            h, w, ch = rgb.shape
+                            qi = QtGui.QImage(rgb.data, w, h, ch * w, QtGui.QImage.Format.Format_RGB888).copy()
+                            self.image_view.setPixmap(QPixmap.fromImage(qi).scaled(self.image_view.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                    _next_cv()
+                    tm = QtCore.QTimer(self); tm.setInterval(max(15, int(round(1000.0 / fps)))); tm.timeout.connect(_next_cv); tm.start()
+                    self._cv_vid_timer = tm
+                    for eb in ("edit_cur_btn", "btn_rot_left", "btn_rot_right", "copy_btn"):
+                        if hasattr(self, eb): getattr(self, eb).setEnabled(False)
+                    self.save_btn.setEnabled(True); self.del_btn.setEnabled(os.path.dirname(os.path.abspath(path)) == os.path.abspath(OUTPUTS_DIR))
+                    self.center_title.setText(f"🎬 {os.path.basename(path)} ({tot_f} кадров)")
+                    return
+            except Exception:
+                pass
         if path.lower().endswith(".webp"):
             mv = QtGui.QMovie(path)
             if mv.isValid() and mv.frameCount() > 1:
@@ -3794,7 +4132,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     if hasattr(self, wb):
                         getattr(self, wb).setVisible(False)
                 if hasattr(self, "btn_vid_play"):
-                    self.btn_vid_play.setText("⏸ Пауза" if get_lang() == "ru" else "⏸ Pause")
+                    self.btn_vid_play.setText("⏸")
                     self.btn_vid_play.setVisible(True)
                 self.image_view.setMovie(mv)
                 mv.start()
@@ -4014,7 +4352,7 @@ class MainWindow(QtWidgets.QMainWindow):
         is_ru = get_lang() == "ru"
         if not os.path.isdir(OUTPUTS_DIR):
             return
-        files = [f for f in os.listdir(OUTPUTS_DIR) if f.lower().endswith(IMAGE_EXTS)]
+        files = [f for f in os.listdir(OUTPUTS_DIR) if f.lower().endswith(IMAGE_EXTS + (".mp4", ".avi", ".mov", ".mkv", ".webm"))]
         if not files:
             return
         ans = QtWidgets.QMessageBox.question(
@@ -4044,7 +4382,8 @@ class MainWindow(QtWidgets.QMainWindow):
         gal_dir = OUTPUTS_DIR
         if not os.path.isdir(gal_dir):
             return
-        files = [f for f in os.listdir(gal_dir) if f.lower().endswith(IMAGE_EXTS)]
+        gal_exts = IMAGE_EXTS + (".mp4", ".avi", ".mov", ".mkv", ".webm")
+        files = [f for f in os.listdir(gal_dir) if f.lower().endswith(gal_exts)]
         try:
             files.sort(key=lambda f: os.path.getmtime(os.path.join(OUTPUTS_DIR, f)), reverse=True)
         except OSError:
@@ -4073,6 +4412,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 if sz.isValid():
                     reader.setScaledSize(sz.scaled(96, 96, Qt.AspectRatioMode.KeepAspectRatio))
                 img = reader.read()
+                if img.isNull() and name.lower().endswith((".mp4", ".avi", ".mov", ".mkv", ".webm")):
+                    try:
+                        import cv2
+                        cap_g = cv2.VideoCapture(full)
+                        ok_g, fr_g = cap_g.read()
+                        cap_g.release()
+                        if ok_g and fr_g is not None:
+                            rgb_g = cv2.cvtColor(fr_g, cv2.COLOR_BGR2RGB)
+                            hg, wg, chg = rgb_g.shape
+                            img = QtGui.QImage(rgb_g.data, wg, hg, chg * wg, QtGui.QImage.Format.Format_RGB888).copy()
+                    except Exception:
+                        pass
                 if img.isNull() and name.lower().endswith(".webp"):
                     mv_th = QtGui.QMovie(full)
                     if mv_th.isValid():
@@ -4083,7 +4434,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if img.isNull():
                     continue
                 pm_ico = QPixmap.fromImage(img)
-                if name.lower().startswith("am_vid") or (name.lower().endswith(".webp") and reader.imageCount() > 1):
+                if name.lower().startswith(("am_vid", "am_swap")) or name.lower().endswith((".mp4", ".avi", ".mov", ".mkv", ".webm")) or (name.lower().endswith(".webp") and reader.imageCount() > 1):
                     pt_v = QtGui.QPainter(pm_ico)
                     pt_v.setPen(Qt.PenStyle.NoPen)
                     pt_v.setBrush(QtGui.QColor(0, 0, 0, 175))
@@ -4504,6 +4855,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if i >= 0:
                 self.model_combo.setCurrentIndex(i)
         self._auto_select_components()
+        if not self.current_image_path:
+            self._apply_placeholder()
 
     def _user_presets_file(self) -> str:
         return os.path.join(AM_DIR, "presets.json")
@@ -4704,7 +5057,8 @@ class MainWindow(QtWidgets.QMainWindow):
                         qp = (f"Опиши на русском языке в виде чистого промпта для нейросети ТОЛЬКО следующий аспект этого изображения: {self_.focus_txt}. Выведи только сам текст промпта без вступлений." if is_ru else f"Describe in English as a clean diffusion generation prompt ONLY the following aspect of this image: {self_.focus_txt}. Output only the prompt text.")
                     else:
                         qp = ("Подробно опиши это изображение на русском языке в виде чистого промпта для нейросети: главный объект, внешность, одежда, поза, фон, освещение, ракурс и стиль. Выведи только сам текст промпта без вступлений." if is_ru else "Describe this image in detail as a clean diffusion generation prompt in English: subject, appearance, clothing, pose, background, lighting, camera angle, and style. Output only the prompt text.")
-                    cmd = [exe, "-m", self_.vlm_p, "--mmproj", self_.mm_p, "--image", pic_for_cli, "-p", qp, "-n", "220", "--temp", "0.3", "-ngl", "99"]
+                    ngl_val = "0" if _load_device() == "cpu" else "99"
+                    cmd = [exe, "-m", self_.vlm_p, "--mmproj", self_.mm_p, "--image", pic_for_cli, "-p", qp, "-n", "220", "-c", "4096", "--temp", "0.3", "-ngl", ngl_val]
                     env = os.environ.copy()
                     bd = os.path.dirname(exe)
                     if sys.platform != "win32":
@@ -5004,7 +5358,14 @@ class MainWindow(QtWidgets.QMainWindow):
         def _worker():
             try:
                 req = urllib.request.Request(gh_api, headers={"User-Agent": f"AM-Studio/{APP_VERSION}", "Accept": "application/vnd.github+json"})
-                info = json.loads(urllib.request.urlopen(req, timeout=10, context=_SSL_CTX).read().decode("utf-8", "replace"))
+                try:
+                    raw = urllib.request.urlopen(req, timeout=10, context=_SSL_CTX).read().decode("utf-8", "replace")
+                except Exception as ssl_exc:
+                    if "certificate" in str(ssl_exc).lower() or "ssl" in str(ssl_exc).lower():
+                        raw = urllib.request.urlopen(req, timeout=10, context=ssl._create_unverified_context()).read().decode("utf-8", "replace")
+                    else:
+                        raise
+                info = json.loads(raw)
                 bridge.finished.emit(info, None)
             except Exception as exc:
                 bridge.finished.emit(None, str(exc))
@@ -5026,10 +5387,27 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
         return {}
 
+    def _collect_active_loras_meta(self) -> list[dict]:
+        out = []
+        if hasattr(self, "lora_combo") and self.lora_combo.currentData():
+            out.append({
+                "name": os.path.basename(self.lora_combo.currentData()),
+                "weight": round(self.lora_weight.value(), 2) if hasattr(self, "lora_weight") else 0.8,
+            })
+        for r_w, e_cb, e_sp in getattr(self, "extra_lora_slots", []):
+            if r_w.isVisible() and e_cb.currentData():
+                out.append({
+                    "name": os.path.basename(e_cb.currentData()),
+                    "weight": round(e_sp.value(), 2),
+                })
+        return out
+
     def _save_history_record(self, img_path: str, rec: dict) -> None:
         try:
             os.makedirs(OUTPUTS_DIR, exist_ok=True)
             data = self._load_history()
+            if "loras" not in rec:
+                rec["loras"] = self._collect_active_loras_meta()
             data[os.path.basename(img_path)] = rec
             if len(data) > 500:
                 for k in list(data.keys())[:-500]:
@@ -5119,6 +5497,43 @@ class MainWindow(QtWidgets.QMainWindow):
             self.strength_slider.setValue(int(round(float(rec["strength"]) * 10)))
         if rec.get("seed") is not None and hasattr(self, "seed_spin"):
             self.seed_spin.setValue(int(rec["seed"]))
+        if hasattr(self, "lora_combo"):
+            self.lora_combo.blockSignals(True)
+            self.lora_combo.setCurrentIndex(0)
+            self.lora_combo.blockSignals(False)
+            for s_idx in range(len(getattr(self, "extra_lora_slots", []))):
+                self._remove_extra_lora_slot(s_idx)
+            raw_l = rec.get("loras")
+            if isinstance(raw_l, list):
+                slot_i = 0
+                for entry in raw_l:
+                    if not isinstance(entry, dict) or not entry.get("name"):
+                        continue
+                    l_name = str(entry["name"]).strip()
+                    l_w = float(entry.get("weight", 0.8))
+                    if slot_i == 0:
+                        li = self.lora_combo.findText(l_name)
+                        if li >= 0:
+                            self.lora_combo.blockSignals(True)
+                            self.lora_combo.setCurrentIndex(li)
+                            self.lora_combo.blockSignals(False)
+                            if hasattr(self, "lora_weight"):
+                                self.lora_weight.setValue(l_w)
+                            slot_i += 1
+                    else:
+                        slots = getattr(self, "extra_lora_slots", [])
+                        if slot_i - 1 < len(slots):
+                            r_w, e_cb, e_sp = slots[slot_i - 1]
+                            ei = e_cb.findText(l_name)
+                            if ei >= 0:
+                                r_w.setVisible(True)
+                                e_cb.blockSignals(True)
+                                e_cb.setCurrentIndex(ei)
+                                e_cb.blockSignals(False)
+                                e_sp.setValue(l_w)
+                                slot_i += 1
+            if hasattr(self, "btn_add_lora"):
+                self.btn_add_lora.setEnabled(any(not r.isVisible() for r, _, _ in getattr(self, "extra_lora_slots", [])))
         self.statusBar().showMessage(f"Настройки восстановлены из {os.path.basename(path)}" if is_ru else f"Settings restored from {os.path.basename(path)}", 5000)
 
     def _on_gallery_clicked(self, item) -> None:
