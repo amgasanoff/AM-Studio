@@ -1343,7 +1343,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 if ev.type() == QtCore.QEvent.Type.Wheel:
                     sb = self.prompt_edit.verticalScrollBar()
                     if sb and sb.maximum() > 0:
-                        QtWidgets.QApplication.sendEvent(sb, ev)
+                        dy = ev.angleDelta().y() or ev.pixelDelta().y()
+                        if dy != 0:
+                            step = max(16, sb.singleStep() * 2)
+                            sb.setValue(sb.value() - (step if dy > 0 else -step))
+                        ev.accept()
                         return True
                 return super().eventFilter(obj, ev)
         self._prompt_wheel_filter = _PromptWheelFilter(self)
