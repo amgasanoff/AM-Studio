@@ -56,7 +56,7 @@ jobs:
             Copy-Item $_.FullName -Destination $distDir -Force
           }
           git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git sd-src
-          cmake -S sd-src -B sd-cpu-build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S sd-src -B sd-cpu-build `
             -DSD_BUILD_EXAMPLES=ON `
             -DSD_VULKAN=OFF `
             -DSD_CUDA=OFF `
