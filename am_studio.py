@@ -2640,8 +2640,13 @@ class MainWindow(QtWidgets.QMainWindow):
         args = self._build_args(model, prompt, W, H, steps, cfg, edit_mode, strength, edit_input)
         self.statusBar().showMessage(" ".join([self.sd_cli] + args))
 
+        eff_bin = self.sd_cli
+        if _load_device() == "cpu":
+            _cc = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
+            if os.path.isfile(_cc):
+                eff_bin = _cc
         self.log_view.clear()
-        self._append_log("$ " + self.sd_cli + " " + " ".join(args))
+        self._append_log("$ " + eff_bin + " " + " ".join(args))
         self.progress.setRange(0, 0)
         self.progress.setFormat("Загрузка модели и энкодера…" if get_lang() == "ru" else "Loading model and encoder…")
         self._stage = "load"
@@ -5082,7 +5087,7 @@ class MainWindow(QtWidgets.QMainWindow):
                         env["LD_LIBRARY_PATH"] = bd + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
                         env["DYLD_LIBRARY_PATH"] = bd + (":" + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
                     kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env, **kw)
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=None, env=env, **kw)
                     out = (res.stdout or "").strip()
                     if qp in out:
                         out = out.split(qp, 1)[-1].strip()
