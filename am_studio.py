@@ -5087,7 +5087,7 @@ class MainWindow(QtWidgets.QMainWindow):
                         env["LD_LIBRARY_PATH"] = bd + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
                         env["DYLD_LIBRARY_PATH"] = bd + (":" + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
                     kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=None, env=env, **kw)
+                    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=None, env=env, **kw)
                     out = (res.stdout or "").strip()
                     if qp in out:
                         out = out.split(qp, 1)[-1].strip()
