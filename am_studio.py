@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v2.1.1
+AM-Studio  v2.1.2
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 
 import json
 import urllib.request
@@ -3558,7 +3558,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     err_msg = "Нехватка VRAM / таймаут GPU — уменьшите разрешение (до 1536–2048 px) или включите HD по фрагментам" if is_ru else "Out of VRAM / GPU timeout — lower resolution (1536–2048 px) or enable HD Tiled"
                 elif "failed to load" in log_low or "cannot open" in log_low or "no such file" in log_low:
                     err_msg = "Не удалось открыть файл/компонент (проверьте энкодеры)" if is_ru else "Failed to open file/component (check encoders)"
-                elif code in (-1073741511, 3221225785) or "c0000139" in log_low:
+                elif code in (-1073741511, 3221225785, -1073741795, 3221225501) or "c0000139" in log_low or "c000001d" in log_low:
                     cpu_cand = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
                     if _load_device() != "cpu" and os.path.isfile(cpu_cand) and not getattr(self, "_auto_cpu_retried", False):
                         self._auto_cpu_retried = True
