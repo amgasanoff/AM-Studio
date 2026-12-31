@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v2.1.0
+AM-Studio  v2.1.1
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 import json
 import urllib.request
@@ -736,6 +736,13 @@ class ArrowComboBox(QtWidgets.QComboBox):
         painter.drawText(QtCore.QRect(self.width() - 26, 0, 22, self.height()), Qt.AlignmentFlag.AlignCenter, "▾")
         painter.end()
 
+
+class _NoWheelUnlessFocused(QtCore.QObject):
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
 
 class MainWindow(QtWidgets.QMainWindow):
     def _auto_select_components(self):
@@ -1543,6 +1550,10 @@ class MainWindow(QtWidgets.QMainWindow):
         v.addWidget(self.logs_box)
 
         v.addStretch(1)
+        self._no_wheel_filter = _NoWheelUnlessFocused(self)
+        for _w in body.findChildren((QtWidgets.QComboBox, QtWidgets.QAbstractSlider, QtWidgets.QAbstractSpinBox)):
+            _w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            _w.installEventFilter(self._no_wheel_filter)
         scroll.setWidget(body)
         return scroll
 
@@ -4848,6 +4859,9 @@ class MainWindow(QtWidgets.QMainWindow):
         main_lay.addLayout(bot_row)
 
         dlg.exec()
+        prev_steps = self.steps_slider.value() if hasattr(self, "steps_slider") else None
+        prev_cfg = self.cfg_slider.value() if hasattr(self, "cfg_slider") else None
+        prev_model = self.model_combo.currentText() if hasattr(self, "model_combo") else ""
         self.refresh_models()
         self.refresh_components()
         if getattr(mm, "installed_main_file", None):
@@ -4855,6 +4869,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if i >= 0:
                 self.model_combo.setCurrentIndex(i)
         self._auto_select_components()
+        if self.model_combo.currentText() == prev_model and prev_steps is not None and prev_cfg is not None:
+            self.steps_slider.setValue(prev_steps)
+            self.cfg_slider.setValue(prev_cfg)
         if not self.current_image_path:
             self._apply_placeholder()
 
@@ -5065,7 +5082,7 @@ class MainWindow(QtWidgets.QMainWindow):
                         env["LD_LIBRARY_PATH"] = bd + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
                         env["DYLD_LIBRARY_PATH"] = bd + (":" + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
                     kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env, **kw)
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env, **kw)
                     out = (res.stdout or "").strip()
                     if qp in out:
                         out = out.split(qp, 1)[-1].strip()
