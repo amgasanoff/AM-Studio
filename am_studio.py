@@ -1338,6 +1338,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prompt_edit.setAcceptRichText(False)
         self.prompt_edit.setPlaceholderText(tr("prompt_ph"))
         self.prompt_edit.setFixedHeight(84)
+        class _PromptWheelFilter(QtCore.QObject):
+            def eventFilter(self_, obj, ev):
+                if ev.type() == QtCore.QEvent.Type.Wheel:
+                    sb = self.prompt_edit.verticalScrollBar()
+                    if sb and sb.maximum() > 0:
+                        QtWidgets.QApplication.sendEvent(sb, ev)
+                        return True
+                return super().eventFilter(obj, ev)
+        self._prompt_wheel_filter = _PromptWheelFilter(self)
+        self.prompt_edit.viewport().installEventFilter(self._prompt_wheel_filter)
         p_wrap = QtWidgets.QWidget()
         pw_l = QtWidgets.QVBoxLayout(p_wrap)
         pw_l.setContentsMargins(0, 0, 0, 0)
@@ -3572,8 +3582,8 @@ class MainWindow(QtWidgets.QMainWindow):
                         QtCore.QTimer.singleShot(150, self.on_generate)
                         return
                     err_msg = "Нет поддержки Vulkan 1.3 / старый драйвер GPU (-1073741511) — выберите Процессор (CPU) в ⚙" if is_ru else "Vulkan 1.3 / GPU driver not supported (-1073741511) — switch to CPU in ⚙"
-                elif code in (-1073741511, 3221225785) or "c0000139" in log_low:
-                    err_msg = "Нет поддержки Vulkan 1.3 / старый драйвер GPU (-1073741511) — выберите Процессор (CPU) в ⚙" if is_ru else "Vulkan 1.3 / GPU driver not supported (-1073741511) — switch to CPU in ⚙"
+                elif code in (-1073741515, 3221225781) or "c0000135" in log_low:
+                    err_msg = "Не найдена системная библиотека DLL (-1073741515) — установите Visual C++ Redistributable x64" if is_ru else "Missing system DLL (-1073741515) — install Visual C++ Redistributable x64"
                 elif code in (-1073740791, 3221226505) or "c0000409" in log_low:
                     err_msg = "Сбой видеодрайвера Vulkan (-1073740791) — обновите драйвер GPU или выберите CPU в ⚙" if is_ru else "Vulkan GPU driver crash (-1073740791) — update GPU drivers or switch to CPU in ⚙"
                 else:
