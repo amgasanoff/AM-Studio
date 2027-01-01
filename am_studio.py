@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v2.1.2
+AM-Studio  v2.1.3
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.1.3"
 
 import json
 import urllib.request
@@ -1518,6 +1518,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.auto_upscale_chk.setProperty("_tr_key", "auto_upscale")
         self.auto_upscale_chk.setChecked(bool(_read_config().get("auto_upscale_2x", False)))
         self.auto_upscale_chk.toggled.connect(lambda v: _write_config({"auto_upscale_2x": bool(v)}))
+        self.live_preview_chk = QtWidgets.QCheckBox("Живое превью" if is_ru_lp else "Live preview")
+        self.live_preview_chk.setChecked(bool(_read_config().get("live_preview", True)))
+        self.live_preview_chk.setToolTip("Показывать промежуточное проявление картинки на каждом шаге генерации" if is_ru_lp else "Show intermediate image preview at each sampling step")
+        self.live_preview_chk.toggled.connect(lambda v: _write_config({"live_preview": bool(v)}))
         self.generate_btn = self._btn("", self.on_generate, key="generate")
         self.generate_btn.setObjectName("primaryBtn")
         self.generate_btn.setMinimumHeight(38)
@@ -1537,7 +1541,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.prefix_subfolder_chk.setToolTip("Сохранять в отдельную подпапку outputs/<префикс>/" if is_ru_ui else "Save into dedicated subfolder outputs/<prefix>/")
         self.prefix_row_w = self._row(self.prefix_edit, self.prefix_subfolder_chk)
         v.addWidget(self.prefix_row_w)
-        v.addWidget(self.auto_upscale_chk)
+        v.addWidget(self._row(self.auto_upscale_chk, self.live_preview_chk))
+        self.lbl_cache_mode = self._label("⚡ Ускорение:" if is_ru_lp else "⚡ Speed boost:", "")
+        self.cache_mode_combo = ArrowComboBox()
+        self.cache_mode_combo.setMinimumHeight(26)
+        self.cache_mode_combo.addItem("Выкл (макс. качество)" if is_ru_lp else "Off (max quality)", "off")
+        self.cache_mode_combo.addItem("⚡ Авто (+35% скорость)" if is_ru_lp else "⚡ Auto (+35% speed)", "auto")
+        self.cache_mode_combo.addItem("🚀 Макс. (TaylorSeer)" if is_ru_lp else "🚀 Max (TaylorSeer)", "taylorseer")
+        saved_cm = str(_read_config().get("cache_mode", "off")).strip().lower()
+        cm_idx = self.cache_mode_combo.findData(saved_cm)
+        if cm_idx >= 0:
+            self.cache_mode_combo.setCurrentIndex(cm_idx)
+        self.cache_mode_combo.setToolTip("Кэширование слоёв между шагами (--cache-mode): ускоряет FLUX, Qwen, Fibo и видео Wan на 30–50%" if is_ru_lp else "Step layer caching (--cache-mode): speeds up FLUX, Qwen, Fibo & Wan video by 30–50%")
+        self.cache_mode_combo.currentIndexChanged.connect(lambda: _write_config({"cache_mode": self.cache_mode_combo.currentData() or "off"}))
+        self.cache_row_w = self._row(self.lbl_cache_mode, self.cache_mode_combo)
+        v.addWidget(self.cache_row_w)
         g_row.addWidget(self.generate_btn, 3)
         g_row.addWidget(self.cancel_btn, 1)
         v.addLayout(g_row)
@@ -2303,6 +2321,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.prefix_row_w.setVisible(not is_up)
         if hasattr(self, "auto_upscale_chk"):
             self.auto_upscale_chk.setVisible((not is_up) and (not is_vid))
+        if hasattr(self, "live_preview_chk"):
+            self.live_preview_chk.setVisible(not is_up)
+        if hasattr(self, "cache_row_w"):
+            self.cache_row_w.setVisible(not is_up)
         if hasattr(self, "count_row_w"):
             self.count_row_w.setVisible((not is_up) and (not is_edit) and (not is_vid))
         if hasattr(self, "strength_widget"):
@@ -2843,7 +2865,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.res_combo.count() > 0:
                 self.res_combo.setCurrentIndex(0)
 
-    def _compute_tile_grid(self, w: int, h: int, tile: int = 1024, overlap: int = 192) -> list[tuple[int, int, int, int]]:
+    def _compute_tile_grid(self, w: int, h: int, tile: int = 1024, overlap: int = 256) -> list[tuple[int, int, int, int]]:
         def _axis(total: int) -> list[int]:
             if total <= tile:
                 return [0]
@@ -2892,23 +2914,9 @@ class MainWindow(QtWidgets.QMainWindow):
         st["cur"] = t
         st["done"] += 1
         self.out_path = t["out"]
-        has_vlm = bool((hasattr(self, "llm_combo") and self.llm_combo.currentData()) or (hasattr(self, "llmvision_combo") and self.llmvision_combo.currentData()))
         tile_prompt = st["prompt"]
-        if has_vlm:
-            has_cyr = bool(re.search(r"[А-Яа-яЁё]", tile_prompt))
-            guard_txt = (
-                " [Реставрируй только мелкие детали этого локального фрагмента в строгом соответствии с общим кадром на втором изображении; категорически не добавляй новые здания, предметы или надписи на пустых участках неба и фона]"
-                if has_cyr else
-                " [Strictly restore fine details of this local crop matching the overall scene in the second reference image; do NOT invent new buildings, objects, or text in empty sky or background areas]"
-            )
-            tile_prompt = tile_prompt + guard_txt
         eff_str = min(st["strength"], 0.45)
         args = self._build_args(st["model"], tile_prompt, t["w"], t["h"], st["steps"], st["cfg"], True, eff_str, t["in"])
-        ctx_f = st.get("ctx", "")
-        if has_vlm and ctx_f and os.path.isfile(ctx_f) and "-r" in args:
-            r_idx = args.index("-r")
-            args.insert(r_idx + 2, "-r")
-            args.insert(r_idx + 3, ctx_f)
 
         if "--seed" in args:
             args[args.index("--seed") + 1] = str(st["seed"])
@@ -2934,7 +2942,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 from array import array
                 from PIL import Image
                 W, H = st["W"], st["H"]
-                ov = 192
+                ov = 256
                 acc_r = array("f", [0.0]) * (W * H)
                 acc_g = array("f", [0.0]) * (W * H)
                 acc_b = array("f", [0.0]) * (W * H)
@@ -3335,6 +3343,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.vid_timeline_w.setVisible(False)
 
     def on_cancel(self) -> None:
+        self._stop_live_preview()
         self._batch_active = False
         self._batch_queue = []
         self._t2i_series_rem = 0
@@ -3423,6 +3432,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
 
     def _on_error(self, err) -> None:
+        self._stop_live_preview()
         if self.sender() is not None and self.sender().property("gen_id") != getattr(self, "_gen_id", 0):
             return
         if getattr(self, "_tile_state", None):
@@ -3436,6 +3446,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._reset_buttons()
 
     def _on_finished(self, code, exit_status) -> None:
+        self._stop_live_preview()
         if self.sender() is not None and (self.sender() is not getattr(self, "process", None) or self.sender().property("gen_id") != getattr(self, "_gen_id", 0)):
             return
         self.progress.setRange(0, 100)
@@ -3701,6 +3712,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "prefix_edit"):
             self.prefix_edit.setPlaceholderText("Префикс имени (напр. test1)" if get_lang() == "ru" else "File prefix (e.g. test1)")
             self.prefix_edit.setToolTip("Префикс к имени файла: prefix_ГГГГММДД_ЧЧММСС.png" if get_lang() == "ru" else "Filename prefix: prefix_YYYYMMDD_HHMMSS.png")
+        if hasattr(self, "live_preview_chk"):
+            self.live_preview_chk.setText("Живое превью" if get_lang() == "ru" else "Live preview")
+        if hasattr(self, "lbl_cache_mode") and hasattr(self, "cache_mode_combo"):
+            is_ru_r = get_lang() == "ru"
+            self.lbl_cache_mode.setText("⚡ Ускорение:" if is_ru_r else "⚡ Speed boost:")
+            self.cache_mode_combo.setItemText(0, "Выкл (макс. качество)" if is_ru_r else "Off (max quality)")
+            self.cache_mode_combo.setItemText(1, "⚡ Авто (+35% скорость)" if is_ru_r else "⚡ Auto (+35% speed)")
+            self.cache_mode_combo.setItemText(2, "🚀 Макс. (TaylorSeer)" if is_ru_r else "🚀 Max (TaylorSeer)")
         if hasattr(self, "prefix_subfolder_chk"):
             self.prefix_subfolder_chk.setText("В папку" if get_lang() == "ru" else "Subfolder")
             self.prefix_subfolder_chk.setToolTip("Сохранять в отдельную подпапку outputs/<префикс>/" if get_lang() == "ru" else "Save into dedicated subfolder outputs/<prefix>/")
@@ -4017,6 +4036,67 @@ class MainWindow(QtWidgets.QMainWindow):
         self.generate_btn.setEnabled(False); self.cancel_btn.setEnabled(True)
         self._start_sd_process(args)
 
+    def _stop_live_preview(self) -> None:
+        tm = getattr(self, "_live_prv_timer", None)
+        if tm is not None:
+            try:
+                tm.stop()
+                tm.deleteLater()
+            except Exception:
+                pass
+            self._live_prv_timer = None
+        pp = getattr(self, "_live_prv_path", None)
+        self._live_prv_path = None
+        self._live_prv_mtime = 0.0
+        if pp and os.path.isfile(pp):
+            try:
+                os.remove(pp)
+            except OSError:
+                pass
+
+    def _start_live_preview(self) -> str:
+        import tempfile
+        self._stop_live_preview()
+        tmp_dir = tempfile.gettempdir() if tempfile.gettempdir().isascii() else AM_DIR
+        os.makedirs(tmp_dir, exist_ok=True)
+        fd, p_path = tempfile.mkstemp(prefix="am_prv_", suffix=".png", dir=tmp_dir)
+        os.close(fd)
+        try:
+            os.remove(p_path)
+        except OSError:
+            pass
+        self._live_prv_path = p_path
+        self._live_prv_mtime = 0.0
+
+        def _poll_prv():
+            fp = getattr(self, "_live_prv_path", None)
+            if not fp or not os.path.isfile(fp):
+                return
+            try:
+                mt = os.path.getmtime(fp)
+                if mt <= getattr(self, "_live_prv_mtime", 0.0):
+                    return
+                pix = self._load_bounded_pixmap(fp, 1024)
+                if pix.isNull():
+                    return
+                self._live_prv_mtime = mt
+                self.image_view.set_compare(None, None, False)
+                if hasattr(self, "btn_canvas_open"):
+                    self.btn_canvas_open.setVisible(False)
+                self.image_view.setText("")
+                scaled = pix.scaled(self.image_view.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                self.image_view.setPixmap(scaled)
+                self.center_title.setText("⏳ Проявление кадра…" if get_lang() == "ru" else "⏳ Live step preview…")
+            except Exception:
+                pass
+
+        tm = QtCore.QTimer(self)
+        tm.setInterval(350)
+        tm.timeout.connect(_poll_prv)
+        tm.start()
+        self._live_prv_timer = tm
+        return p_path
+
     def _start_sd_process(self, args: list) -> None:
         if not getattr(self, "sd_cli", None) or not os.path.isfile(self.sd_cli):
             self._batch_active = False
@@ -4032,6 +4112,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process.readyRead.connect(self._read_output)
         self.process.finished.connect(self._on_finished)
         self.process.errorOccurred.connect(self._on_error)
+        is_up_task = ("upscale" in args)
+        if not is_up_task and hasattr(self, "cache_mode_combo"):
+            cm_val = str(self.cache_mode_combo.currentData() or "off")
+            if cm_val != "off" and "--cache-mode" not in args:
+                m_cur_low = self.model_combo.currentText().lower() if hasattr(self, "model_combo") else ""
+                is_dit = any(k in m_cur_low for k in ("flux", "fibo", "qwen", "z_image", "z-image", "krea", "iris", "minimax", "ideogram", "wan", "ltx", "hunyuan", "mochi"))
+                eff_cache = ("taylorseer" if is_dit else "ucache") if cm_val == "taylorseer" else ("easycache" if is_dit else "ucache")
+                args = list(args) + ["--cache-mode", eff_cache]
+        if not is_up_task and getattr(self, "live_preview_chk", None) and self.live_preview_chk.isChecked():
+            prv_file = self._start_live_preview()
+            args = list(args) + ["--preview", "proj", "--preview-interval", "1", "--preview-path", prv_file]
+        else:
+            self._stop_live_preview()
         cli_bin = self.sd_cli
         if _load_device() == "cpu":
             cpu_cand = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
