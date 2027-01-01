@@ -57,6 +57,7 @@ jobs:
           }
           git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git sd-src
           cmake -S sd-src -B sd-cpu-build `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
             -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" `
             -DBUILD_SHARED_LIBS=OFF `
             -DSD_BUILD_EXAMPLES=ON `
