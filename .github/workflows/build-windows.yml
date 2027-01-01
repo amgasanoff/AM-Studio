@@ -58,6 +58,7 @@ jobs:
           git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git sd-src
           cmake -S sd-src -B sd-cpu-build `
             -DCMAKE_MSVC_RUNTIME_LIBRARY="MultiThreaded" `
+            -DBUILD_SHARED_LIBS=OFF `
             -DSD_BUILD_EXAMPLES=ON `
             -DSD_VULKAN=OFF `
             -DSD_CUDA=OFF `
@@ -71,6 +72,7 @@ jobs:
           $cpuExe = Get-ChildItem -Path "sd-cpu-build" -Recurse -Filter "sd-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($cpuExe) {
             Copy-Item $cpuExe.FullName -Destination (Join-Path $distDir "sd-cli-cpu.exe") -Force
+            Get-ChildItem -Path "sd-cpu-build" -Recurse -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName -Destination $distDir -Force }
           } else {
             Write-Error "Failed to build sd-cli-cpu.exe"
             exit 1

@@ -3442,6 +3442,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress.setValue(100 if exit_status == QProcess.ExitStatus.NormalExit else 0)
         self.progress.setFormat(tr("st_done") if exit_status == QProcess.ExitStatus.NormalExit else tr("st_stop"))
         self._reset_buttons()
+        if code in (-1073741511, 3221225785, -1073741795, 3221225501):
+            cpu_cand = os.path.join(os.path.dirname(self.sd_cli), "sd-cli-cpu.exe" if sys.platform == "win32" else "sd-cli-cpu")
+            if _load_device() != "cpu" and os.path.isfile(cpu_cand) and not getattr(self, "_auto_cpu_retried", False):
+                self._auto_cpu_retried = True
+                _save_device("cpu")
+                self._append_log("[Info] Vulkan 1.3 недоступен на этом ПК — автоматически переключаюсь на Процессор (CPU)…" if get_lang() == "ru" else "[Info] Vulkan 1.3 unavailable — automatically switching to CPU mode…")
+                QtCore.QTimer.singleShot(150, self.on_generate)
+                return
         if exit_status == QProcess.ExitStatus.NormalExit and os.path.isfile(getattr(self, "out_path", "")):
             tst = getattr(self, "_tile_state", None)
             if tst and tst.get("active"):
@@ -5051,27 +5059,43 @@ class MainWindow(QtWidgets.QMainWindow):
                         break
                 if not chosen:
                     raise RuntimeError("No matching llama.cpp release archive found.")
-                tmp_a = os.path.join(tempfile.gettempdir(), chosen["name"])
-                urllib.request.urlretrieve(chosen["browser_download_url"], tmp_a)
-                ext_d = tempfile.mkdtemp(prefix="llama_mtmd_")
-                if tmp_a.endswith(".zip"):
-                    with zipfile.ZipFile(tmp_a, "r") as zf: zf.extractall(ext_d)
-                else:
-                    with tarfile.open(tmp_a, "r:gz") as tf: tf.extractall(ext_d)
-                ok_bin = False
-                for root, _, files in os.walk(ext_d):
-                    for fn in files:
-                        if fn == exe_name or ".so" in fn.lower() or fn.lower().endswith((".dll", ".dylib")):
-                            dst = os.path.join(bin_dir, fn)
-                            shutil.copy2(os.path.join(root, fn), dst)
-                            if fn == exe_name:
-                                os.chmod(dst, os.stat(dst).st_mode | stat.S_IEXEC)
-                                ok_bin = True
+                dl_dir = tempfile.mkdtemp(prefix="am_llama_dl_")
+                ext_d = tempfile.mkdtemp(prefix="am_llama_ext_")
                 try:
-                    os.remove(tmp_a)
+                    tmp_a = os.path.join(dl_dir, os.path.basename(chosen["name"]))
+                    req_dl = urllib.request.Request(chosen["browser_download_url"], headers={"User-Agent": f"AM-Studio/{APP_VERSION}"})
+                    with urllib.request.urlopen(req_dl, timeout=60, context=_SSL_CTX) as resp, open(tmp_a, "wb") as out_f:
+                        shutil.copyfileobj(resp, out_f)
+                    exp_sha = str(chosen.get("digest", "")).removeprefix("sha256:").strip().lower()
+                    if len(exp_sha) == 64 and hashlib.sha256(open(tmp_a, "rb").read()).hexdigest().lower() != exp_sha:
+                        raise RuntimeError("SHA-256 mismatch for downloaded llama-mtmd-cli archive.")
+                    base_ext = os.path.abspath(ext_d)
+                    if tmp_a.endswith(".zip"):
+                        with zipfile.ZipFile(tmp_a, "r") as zf:
+                            for mi in zf.infolist():
+                                tp = os.path.abspath(os.path.join(base_ext, mi.filename))
+                                if not tp.startswith(base_ext + os.sep) and tp != base_ext:
+                                    raise RuntimeError("Unsafe archive path detected.")
+                            zf.extractall(base_ext)
+                    else:
+                        with tarfile.open(tmp_a, "r:gz") as tf:
+                            for mi in tf.getmembers():
+                                tp = os.path.abspath(os.path.join(base_ext, mi.name))
+                                if not tp.startswith(base_ext + os.sep) and tp != base_ext:
+                                    raise RuntimeError("Unsafe archive path detected.")
+                            tf.extractall(base_ext)
+                    ok_bin = False
+                    for root, _, files in os.walk(base_ext):
+                        for fn in files:
+                            if fn == exe_name or ".so" in fn.lower() or fn.lower().endswith((".dll", ".dylib")):
+                                dst = os.path.join(bin_dir, fn)
+                                shutil.copy2(os.path.join(root, fn), dst)
+                                if fn == exe_name:
+                                    os.chmod(dst, os.stat(dst).st_mode | stat.S_IEXEC)
+                                    ok_bin = True
+                finally:
+                    shutil.rmtree(dl_dir, ignore_errors=True)
                     shutil.rmtree(ext_d, ignore_errors=True)
-                except Exception:
-                    pass
                 if not ok_bin:
                     raise RuntimeError("llama-mtmd-cli not found in archive.")
                 return target
@@ -5101,13 +5125,21 @@ class MainWindow(QtWidgets.QMainWindow):
                         env["LD_LIBRARY_PATH"] = bd + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
                         env["DYLD_LIBRARY_PATH"] = bd + (":" + env["DYLD_LIBRARY_PATH"] if env.get("DYLD_LIBRARY_PATH") else "")
                     kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-                    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=None, env=env, **kw)
-                    out = (res.stdout or "").strip()
+                    self_._subproc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, **kw)
+                    try:
+                        out_raw, err_raw = self_._subproc.communicate(timeout=900)
+                    except subprocess.TimeoutExpired:
+                        self_._subproc.kill()
+                        self_._subproc.communicate()
+                        raise RuntimeError("VLM timeout (900s) exceeded.")
+                    rc_vlm = self_._subproc.returncode
+                    self_._subproc = None
+                    out = (out_raw or "").strip()
                     if qp in out:
                         out = out.split(qp, 1)[-1].strip()
                     clean = " ".join(ln.strip() for ln in out.splitlines() if ln.strip() and not ln.strip().startswith(">")).strip()
                     if not clean:
-                        raise RuntimeError((res.stderr or "").strip()[-400:] or f"Exit code {res.returncode}")
+                        raise RuntimeError((err_raw or "").strip()[-400:] or f"Exit code {rc_vlm}")
                     self_.done.emit(True, clean)
                 except Exception as exc:
                     self_.done.emit(False, str(exc))
@@ -5394,13 +5426,7 @@ class MainWindow(QtWidgets.QMainWindow):
         def _worker():
             try:
                 req = urllib.request.Request(gh_api, headers={"User-Agent": f"AM-Studio/{APP_VERSION}", "Accept": "application/vnd.github+json"})
-                try:
-                    raw = urllib.request.urlopen(req, timeout=10, context=_SSL_CTX).read().decode("utf-8", "replace")
-                except Exception as ssl_exc:
-                    if "certificate" in str(ssl_exc).lower() or "ssl" in str(ssl_exc).lower():
-                        raw = urllib.request.urlopen(req, timeout=10, context=ssl._create_unverified_context()).read().decode("utf-8", "replace")
-                    else:
-                        raise
+                raw = urllib.request.urlopen(req, timeout=10, context=_SSL_CTX).read().decode("utf-8", "replace")
                 info = json.loads(raw)
                 bridge.finished.emit(info, None)
             except Exception as exc:
