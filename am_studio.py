@@ -5,7 +5,7 @@ from help_guide import build_help_tab
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-AM-Studio  v2.1.3
+AM-Studio  v2.1.4
 =======================
 Нативное десктопное приложение (PyQt6) — минималистичный генератор изображений
 в стиле AMD Amuse (EZ Mode), работающее поверх консольного движка
@@ -38,7 +38,7 @@ from PyQt6.QtCore import QUrl
 # Путь / константы
 # ----------------------------------------------------------------------------
 APP_NAME = "AM-Studio"
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 
 import json
 import urllib.request
@@ -1722,6 +1722,10 @@ class MainWindow(QtWidgets.QMainWindow):
         b_bar = QtWidgets.QHBoxLayout()
         b_bar.setContentsMargins(0, 0, 0, 0)
         b_bar.setSpacing(8)
+        self.btn_back_batch = self._btn("← К списку папки" if get_lang() == "ru" else "← Back to folder", lambda: self.center_stack.setCurrentIndex(1))
+        self.btn_back_batch.setFixedHeight(28)
+        self.btn_back_batch.setVisible(False)
+        top_bar.addWidget(self.btn_back_batch)
         self.btn_open_batch_out = self._btn("📂 Открыть результаты" if get_lang() == "ru" else "📂 Open results", self._open_batch_results_dir)
         self.btn_open_batch_out.setVisible(False)
         self.btn_exit_batch = self._btn("✕ Закрыть папку" if get_lang() == "ru" else "✕ Close folder", self._clear_batch_folder)
@@ -1739,6 +1743,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.batch_grid.setWordWrap(True)
         self.batch_grid.setSpacing(8)
         self.batch_grid.setStyleSheet("QListWidget { background: #14161b; border: 1px solid #262a33; border-radius: 8px; padding: 8px; } QListWidget::item { color: #d1d5db; font-size: 11px; }")
+        self.batch_grid.itemClicked.connect(self._on_batch_item_clicked)
         bv.addWidget(self.batch_grid, 1)
         self.center_stack.addWidget(batch_page)
         v.addWidget(self.center_stack, stretch=1)
@@ -3850,71 +3855,68 @@ class MainWindow(QtWidgets.QMainWindow):
         if os.path.isdir(d):
             QDesktopServices.openUrl(QUrl.fromLocalFile(d))
 
+    def _on_batch_item_clicked(self, item) -> None:
+        if not item: return
+        out_f = item.data(Qt.ItemDataRole.UserRole)
+        src_f = item.toolTip()
+        target = out_f if (out_f and os.path.isfile(out_f)) else (src_f if (src_f and os.path.isfile(src_f)) else None)
+        if not target: return
+        if hasattr(self, "center_stack"): self.center_stack.setCurrentIndex(0)
+        if hasattr(self, "btn_back_batch"): self.btn_back_batch.setVisible(bool(getattr(self, "_batch_files", None)))
+        self.display_image(target); self._update_history_panel(target)
+
     def _clear_batch_folder(self, keep_input: bool = False) -> None:
-        self._batch_files = []
-        self._batch_folder_path = None
-        self._batch_dst_dir = None
-        if hasattr(self, "btn_open_batch_out"):
-            self.btn_open_batch_out.setVisible(False)
-        if hasattr(self, "batch_grid"):
-            self.batch_grid.clear()
+        self._batch_files = []; self._batch_folder_path = None; self._batch_dst_dir = None; self._batch_custom_dst = None
+        if hasattr(self, "btn_open_batch_out"): self.btn_open_batch_out.setVisible(False)
+        if hasattr(self, "btn_back_batch"): self.btn_back_batch.setVisible(False)
+        if hasattr(self, "batch_grid"): self.batch_grid.clear()
         self.refresh_gallery()
-        if hasattr(self, "center_stack"):
-            self.center_stack.setCurrentIndex(0)
+        if hasattr(self, "center_stack"): self.center_stack.setCurrentIndex(0)
         self.center_title.setText(tr("preview"))
-        if not keep_input and not getattr(self, "input_image_path", None):
-            self.input_label.setText(tr("no_photo"))
+        if not keep_input and not getattr(self, "input_image_path", None): self.input_label.setText(tr("no_photo"))
 
     def open_batch_dialog(self) -> None:
-        if getattr(self, "process", None) is not None and self.process.state() != QProcess.ProcessState.NotRunning:
-            return
+        if getattr(self, "process", None) is not None and self.process.state() != QProcess.ProcessState.NotRunning: return
         is_ru = get_lang() == "ru"
         qs = QtCore.QSettings("AM-Studio", "AM-Studio")
-        src_dir = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Выберите папку с фотографиями" if is_ru else "Select folder with images",
-            qs.value("last_batch_src", HOME, type=str)
-        )
-        if not src_dir or not os.path.isdir(src_dir):
-            return
+        src_dir = QtWidgets.QFileDialog.getExistingDirectory(self, "Выберите исходную папку" if is_ru else "Select source folder", qs.value("last_batch_src", HOME, type=str))
+        if not src_dir or not os.path.isdir(src_dir): return
         qs.setValue("last_batch_src", src_dir)
-        files = sorted([os.path.join(src_dir, f) for f in os.listdir(src_dir) if f.lower().endswith(IMAGE_EXTS)])
+        files, has_subdirs = [], False
+        for r_dir, _dirs, fnames in os.walk(src_dir):
+            if os.path.abspath(r_dir) != os.path.abspath(src_dir): has_subdirs = True
+            for fn in sorted(fnames):
+                if fn.lower().endswith(IMAGE_EXTS): files.append(os.path.join(r_dir, fn))
+        files.sort()
         if not files:
             QtWidgets.QMessageBox.information(self, APP_NAME, "В выбранной папке не найдено изображений." if is_ru else "No supported images found in this folder.")
             return
-
-        if not self.btn_edit.isChecked():
-            self.btn_edit.setChecked(True)
-        self.input_image_path = None
-        self.input_thumb.setPixmap(QPixmap())
-        self.btn_clear_photo.setVisible(False)
-        self._batch_files = files
-        self._batch_folder_path = src_dir
-        folder_name = os.path.basename(src_dir.rstrip(os.sep)) or src_dir
-        self.input_label.setText((f"Папка: {folder_name} ({len(files)} фото)" if is_ru else f"Folder: {folder_name} ({len(files)} files)"))
-        self.center_title.setText((f"Пакетная папка: {folder_name} — {len(files)} фото (нажмите «Сгенерировать»)" if is_ru else f"Batch folder: {folder_name} — {len(files)} images (click Generate)"))
-
+        folder_name = os.path.basename(src_dir.rstrip(os.sep)) or "batch"
+        default_dst = os.path.join(OUTPUTS_DIR, f"{folder_name}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        custom_dst = QtWidgets.QFileDialog.getExistingDirectory(self, "Папка сохранения (Отмена = outputs)" if is_ru else "Output folder (Cancel = outputs)", qs.value("last_batch_dst", OUTPUTS_DIR, type=str))
+        if custom_dst and os.path.isdir(custom_dst):
+            qs.setValue("last_batch_dst", custom_dst)
+            chosen_dst = os.path.join(custom_dst, f"{folder_name}_AM") if os.path.abspath(custom_dst) == os.path.abspath(src_dir) else custom_dst
+        else:
+            chosen_dst = default_dst
+        if not self.btn_edit.isChecked(): self.btn_edit.setChecked(True)
+        self.input_image_path = None; self.input_thumb.setPixmap(QPixmap()); self.btn_clear_photo.setVisible(False)
+        self._batch_files = files; self._batch_folder_path = src_dir; self._batch_custom_dst = chosen_dst
+        if hasattr(self, "btn_back_batch"): self.btn_back_batch.setVisible(False)
+        sub_hint = (" · со структурой папок" if is_ru else " · preserving subfolders") if has_subdirs else ""
+        self.input_label.setText(f"Папка: {folder_name} ({len(files)} фото{sub_hint})" if is_ru else f"Folder: {folder_name} ({len(files)} files{sub_hint})")
+        self.center_title.setText(f"Пакетная папка: {folder_name} — {len(files)} фото → {os.path.basename(chosen_dst)}" if is_ru else f"Batch folder: {folder_name} — {len(files)} images → {os.path.basename(chosen_dst)}")
         self.batch_grid.clear()
         for fpath in files:
-            reader = QtGui.QImageReader(fpath)
-            reader.setAutoTransform(True)
-            sz = reader.size()
-            if sz.isValid():
-                reader.setScaledSize(sz.scaled(148, 148, Qt.AspectRatioMode.KeepAspectRatio))
-            img = reader.read()
-            ico = QtGui.QIcon(QPixmap.fromImage(img)) if not img.isNull() else QtGui.QIcon()
-            it = QtWidgets.QListWidgetItem(ico, os.path.basename(fpath))
-            it.setToolTip(fpath)
-            self.batch_grid.addItem(it)
-
+            reader = QtGui.QImageReader(fpath); reader.setAutoTransform(True); sz = reader.size()
+            if sz.isValid(): reader.setScaledSize(sz.scaled(148, 148, Qt.AspectRatioMode.KeepAspectRatio))
+            img = reader.read(); ico = QtGui.QIcon(QPixmap.fromImage(img)) if not img.isNull() else QtGui.QIcon()
+            it = QtWidgets.QListWidgetItem(ico, os.path.relpath(fpath, src_dir)); it.setToolTip(fpath); self.batch_grid.addItem(it)
         self.btn_split_compare.setVisible(False)
-        if hasattr(self, "btn_diff_overlay"):
-            self.btn_diff_overlay.setChecked(False)
-            self.btn_diff_overlay.setVisible(False)
+        if hasattr(self, "btn_diff_overlay"): self.btn_diff_overlay.setChecked(False); self.btn_diff_overlay.setVisible(False)
         if self.res_combo.count() == 0 or self.res_combo.itemData(0, Qt.ItemDataRole.UserRole + 1) != "batch":
-            self.res_combo.insertItem(0, tr("res_batch"), (0, 0))
-            self.res_combo.setItemData(0, "batch", Qt.ItemDataRole.UserRole + 1)
-        self.res_combo.setCurrentIndex(0)
-        self.center_stack.setCurrentIndex(1)
+            self.res_combo.insertItem(0, tr("res_batch"), (0, 0)); self.res_combo.setItemData(0, "batch", Qt.ItemDataRole.UserRole + 1)
+        self.res_combo.setCurrentIndex(0); self.center_stack.setCurrentIndex(1)
 
     def _start_loaded_batch(self, forced_mode: str = "edit") -> None:
         is_ru = get_lang() == "ru"
@@ -3934,7 +3936,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.warning(self, APP_NAME, "Сначала скачайте модель апскейла в Менеджере моделей." if is_ru else "Download an upscaler model in Model Manager first.")
                 return
 
-        dst_dir = OUTPUTS_DIR
+        dst_dir = getattr(self, "_batch_custom_dst", None) or OUTPUTS_DIR
         os.makedirs(dst_dir, exist_ok=True)
         if hasattr(self, "btn_open_batch_out"):
             self.btn_open_batch_out.setVisible(True)
@@ -3952,10 +3954,12 @@ class MainWindow(QtWidgets.QMainWindow):
         is_ru = get_lang() == "ru"
         if not getattr(self, "_batch_active", False) or not getattr(self, "_batch_queue", []):
             done, tot = getattr(self, "_batch_done", 0), getattr(self, "_batch_total", 0)
+            src_root = getattr(self, "_batch_folder_path", "") or ""
             if hasattr(self, "batch_grid") and done > 0 and done - 1 < self.batch_grid.count():
                 last_it = self.batch_grid.item(done - 1)
-                last_it.setText("✓ " + os.path.basename(last_it.toolTip()))
+                last_it.setText("✓ " + (os.path.relpath(last_it.toolTip(), src_root) if src_root else os.path.basename(last_it.toolTip())))
                 last_it.setForeground(QtGui.QColor("#34d399"))
+                if getattr(self, "out_path", None) and os.path.isfile(self.out_path): last_it.setData(Qt.ItemDataRole.UserRole, self.out_path)
             dst = getattr(self, "_batch_dst_dir", OUTPUTS_DIR)
             self._batch_active, self._batch_queue = False, []
             self._reset_buttons()
@@ -3968,21 +3972,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self._batch_done += 1
         idx, tot = self._batch_done, self._batch_total
         if hasattr(self, "batch_grid"):
+            src_root = getattr(self, "_batch_folder_path", "") or ""
             if idx - 2 >= 0 and idx - 2 < self.batch_grid.count():
                 prev_it = self.batch_grid.item(idx - 2)
-                prev_it.setText("✓ " + os.path.basename(prev_it.toolTip()))
+                prev_it.setText("✓ " + (os.path.relpath(prev_it.toolTip(), src_root) if src_root else os.path.basename(prev_it.toolTip())))
                 prev_it.setForeground(QtGui.QColor("#34d399"))
+                if getattr(self, "out_path", None) and os.path.isfile(self.out_path): prev_it.setData(Qt.ItemDataRole.UserRole, self.out_path)
             if idx - 1 < self.batch_grid.count():
                 cur_it = self.batch_grid.item(idx - 1)
-                cur_it.setText("⏳ " + os.path.basename(cur_it.toolTip()))
+                cur_it.setText("⏳ " + (os.path.relpath(cur_it.toolTip(), src_root) if src_root else os.path.basename(cur_it.toolTip())))
                 cur_it.setForeground(QtGui.QColor("#fbbf24"))
                 self.batch_grid.setCurrentItem(cur_it)
         base = os.path.splitext(os.path.basename(src_file))[0]
+        src_root = getattr(self, "_batch_folder_path", "") or ""
+        rel_sub = os.path.relpath(os.path.dirname(src_file), src_root) if src_root else "."
+        target_sub_dir = os.path.join(self._batch_dst_dir, rel_sub) if rel_sub not in ("", ".") else self._batch_dst_dir
+        os.makedirs(target_sub_dir, exist_ok=True)
         self.statusBar().showMessage((f"Пакет {idx}/{tot}: {os.path.basename(src_file)}" if is_ru else f"Batch {idx}/{tot}: {os.path.basename(src_file)}"))
 
         if self._batch_mode in ("up2", "up4"):
             mult = 2 if self._batch_mode == "up2" else 4
-            self._upscale_file_internal(src_file, mult, out_override=os.path.join(self._batch_dst_dir, f"{base}_{getattr(self, '_batch_uid', 'b')}_up{mult}x.png"))
+            self._upscale_file_internal(src_file, mult, out_override=os.path.join(target_sub_dir, f"{base}_up{mult}x.png"))
             return
 
         model, prompt = self.model_combo.currentData(), self.prompt_edit.toPlainText().strip()
@@ -4001,7 +4011,7 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 W, H = 1024, 1024
         steps, cfg, strength = self.steps_slider.value(), self.cfg_slider.value() / 10.0, self.strength_slider.value() / 10.0
-        self.out_path = os.path.join(self._batch_dst_dir, f"{base}_{getattr(self, '_batch_uid', 'b')}_am.png")
+        self.out_path = os.path.join(target_sub_dir, f"{base}_am.png")
         self._pending_hist = {
             "out_path": self.out_path, "mode": "edit", "model": os.path.basename(model),
             "prompt": prompt, "width": W, "height": H, "steps": steps, "cfg": cfg,
@@ -4293,7 +4303,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.save_btn.setEnabled(True)
         self.del_btn.setEnabled(os.path.dirname(os.path.abspath(path)) == os.path.abspath(OUTPUTS_DIR))
         self.center_title.setText(os.path.basename(path))
-        can_cmp = bool(self.btn_edit.isChecked() and self.input_image_path and os.path.isfile(self.input_image_path) and os.path.abspath(path) != os.path.abspath(self.input_image_path))
+        rec_cur = self._load_history().get(os.path.basename(path)) if hasattr(self, "_load_history") else None
+        hist_in = str(rec_cur.get("input_path", "")).strip() if isinstance(rec_cur, dict) else ""
+        eff_cmp_src = self.input_image_path if (self.input_image_path and os.path.isfile(self.input_image_path)) else (hist_in if (hist_in and os.path.isfile(hist_in)) else None)
+        self._active_cmp_src = eff_cmp_src
+        can_cmp = bool(eff_cmp_src and os.path.abspath(path) != os.path.abspath(eff_cmp_src))
         if hasattr(self, "btn_split_compare"):
             self.btn_split_compare.setVisible(can_cmp)
             if can_cmp:
@@ -4354,15 +4368,16 @@ class MainWindow(QtWidgets.QMainWindow):
     def _render_image(self) -> None:
         if self.current_pixmap is None or self.current_pixmap.isNull():
             return
-        has_in = bool(self.input_image_path and os.path.isfile(self.input_image_path))
+        cmp_src = getattr(self, "_active_cmp_src", None) or self.input_image_path
+        has_in = bool(cmp_src and os.path.isfile(cmp_src))
         want_diff = bool(hasattr(self, "btn_diff_overlay") and self.btn_diff_overlay.isVisible() and self.btn_diff_overlay.isChecked() and has_in)
         can_cmp = bool(hasattr(self, "btn_split_compare") and self.btn_split_compare.isVisible() and self.btn_split_compare.isChecked() and has_in)
         cmp_pix = None
         want_brush = bool(hasattr(self, "btn_brush") and self.btn_brush.isVisible() and self.btn_brush.isChecked() and has_in)
         if can_cmp or want_diff or want_brush:
-            if getattr(self, "_cached_cmp_path", None) != self.input_image_path or getattr(self, "_cached_cmp_pix", None) is None:
-                self._cached_cmp_path = self.input_image_path
-                self._cached_cmp_pix = self._load_bounded_pixmap(self.input_image_path, 2048)
+            if getattr(self, "_cached_cmp_path", None) != cmp_src or getattr(self, "_cached_cmp_pix", None) is None:
+                self._cached_cmp_path = cmp_src
+                self._cached_cmp_pix = self._load_bounded_pixmap(cmp_src, 2048)
             cmp_pix = self._cached_cmp_pix
         disp_pm = self.current_pixmap
         if want_diff and cmp_pix is not None and not cmp_pix.isNull():
